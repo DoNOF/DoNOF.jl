@@ -25,7 +25,7 @@ KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 cuTENSOR = "011b41b2-24ef-40a8-b3eb-fa098493e9e1"
 
 [sources]
-GaussianBasis = {rev = "main", url = "https://github.com/felipelewyee/GaussianBasis.jl.git"}
+GaussianBasis = {rev = "335fa6184ca27489ef56e4811714e9cd99b36be0", url = "https://github.com/FermiQC/GaussianBasis.jl.git"}
 
 [extensions]
 DoNOFGPUExt = ["CUDA", "KernelAbstractions", "cuTENSOR"]
