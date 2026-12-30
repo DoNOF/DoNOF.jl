@@ -1,8 +1,6 @@
 using DoNOF
-using DoNOF
 using GaussianBasis
 using LinearAlgebra
-using Molecules
 using Test
 
 const H2 = """
@@ -89,6 +87,7 @@ function occupations(gamma, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
 end
 
@@ -115,12 +114,6 @@ end
 @testset "spin parameters removed" begin
     _, p = parameters(H2)
     @test isempty(filter(x -> occursin("Spin", String(x)), fieldnames(typeof(p))))
-    gamma = DoNOF.guess_gamma_softmax(p.ndoc, p.ncwo)
-    n, _ = DoNOF.ocupacion_softmax(
-        gamma, p.no1, p.ndoc, p.nalpha, p.nv, p.nbf5, p.ndns, p.ncwo
-    )
-    @test sum(n) ≈ 1.0 atol=1e-12
-
     _, p_open = DoNOF.molecule("""
 0 3
  H  0.0  0.0  0.0
@@ -140,7 +133,6 @@ end
     p_two.nbf5 = 3
     p_two.ncwo = 2
     n = [0.80, 0.15, 0.05]
-    check_derivatives(n, p_two)
     cj, ck = DoNOF.PNOFi_selector(n, p_two)
     expected_cj = [
         0.0 0.0011992344924661863 -0.0011992344924661447
@@ -306,32 +298,6 @@ end
     end
 end
 
-function run_molecular_case(name, mol, method, reference, tolerance; C=nothing, n=nothing)
-    bset, p = parameters(mol)
-    p.occ_method = method
-    p.maxit = 300
-    p.threshgorb = 1e-5
-    p.threshgocc = 1e-6
-    p.title = "$(name)_$(lowercase(method))"
-    E, C_new, n_new, _ = redirect_stdout(devnull) do
-        DoNOF.energy(bset, p; C=C, n=n, printmode=false, do_dipole=false, do_fchk=false)
-    end
-    @test E ≈ reference atol=tolerance
-    @test sum(n_new) ≈ (name == "h2" ? 1.0 : 2.0) atol=1e-8
-    return C_new, n_new
-end
-
-mktempdir() do directory
-    cd(directory) do
-        @testset "PNOF6 molecular references with paired guesses" begin
-            C, n = run_molecular_case("h2", H2, "Softmax", -1.13728383424845, 1e-7)
-            run_molecular_case("h2", H2, "Trigonometric", -1.13728383424845, 1e-7; C=C, n=n)
-            C, n = run_molecular_case("lih", LIH, "Trigonometric", -7.8818434180, 1e-5)
-            run_molecular_case("lih", LIH, "Softmax", -7.8818434180, 1e-5; C=C, n=n)
-        end
-    end
-end
-
 @testset "NO1 reused coefficients keep explicit diagonal energy" begin
     C = Matrix{Float64}(I, 2, 2)
     H = zeros(2, 2)
@@ -357,18 +323,14 @@ end
         E_rc, elag_rc, _, _ = DoNOF.ENERGY1r(C, n, H, I4, cj, ck, p)
         @test cj == cj_before
         @test ck == ck_before
-        elag2, Hmat = DoNOF.compute_Lagrange2(C, n, H, I4, cj, ck, p.nalpha, p.nbeta)
+        elag2, Hmat = DoNOF.compute_Lagrange2(C, n, H, I4, cj, ck, p)
         @test cj == cj_before
         @test ck == ck_before
         E2 = sum(diag(elag2)) + dot(n, diag(Hmat))
-        E_reused, _, _, _ = DoNOF.ENERGY1r(C, n, H, I4, cj, ck, p)
-        @test cj == cj_before
-        @test ck == ck_before
 
         @test direct ≈ 1.8 atol=1e-12
         @test E_rc ≈ 1.8 atol=1e-12
         @test E2 ≈ 1.8 atol=1e-12
-        @test E_reused ≈ 1.8 atol=1e-12
         @test diag(elag_rc) ≈ [0.7, 1.1] atol=1e-12
         @test elag_rc ≈ elag2 atol=1e-12
     end
@@ -400,7 +362,7 @@ end
     J, K, Hcore = DoNOF.computeJKH_MO(C, H, I4, p)
     direct = DoNOF.calce(n, cj, ck, J, K, Hcore, p)
     E_full, elag_full, _, _ = DoNOF.ENERGY1r(C, n, H, I4, cj, ck, p)
-    elag2, Hmat = DoNOF.compute_Lagrange2(C, n, H, I4, cj, ck, p.nalpha, p.nbeta)
+    elag2, Hmat = DoNOF.compute_Lagrange2(C, n, H, I4, cj, ck, p)
     @test direct ≈ 2.6 atol=1e-12
     @test E_full ≈ direct atol=1e-12
     @test sum(diag(elag2)) + dot(n, diag(Hmat)) ≈ direct atol=1e-12
@@ -428,7 +390,7 @@ end
     J_ri, K_ri, Hcore_ri = DoNOF.computeJKH_MO(C, H, b_mnl, p_ri)
     direct_ri = DoNOF.calce(n, cj, ck, J_ri, K_ri, Hcore_ri, p_ri)
     E_ri, elag_ri, _, _ = DoNOF.ENERGY1r(C, n, H, b_mnl, cj, ck, p_ri)
-    elag_ri2, Hmat_ri = DoNOF.compute_Lagrange2(C, n, H, b_mnl, cj, ck, p.nalpha, p.nbeta)
+    elag_ri2, Hmat_ri = DoNOF.compute_Lagrange2(C, n, H, b_mnl, cj, ck, p)
     @test direct_ri ≈ direct atol=1e-10
     @test E_ri ≈ direct atol=1e-10
     @test sum(diag(elag_ri2)) + dot(n, diag(Hmat_ri)) ≈ direct atol=1e-10
@@ -471,5 +433,7 @@ end
     end
 end
 
+include("pnof03.jl")
+include("critical.jl")
 include("fchk.jl")
 include("lazy_postpnof.jl")

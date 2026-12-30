@@ -25,6 +25,58 @@ function _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
     return nothing
 end
 
+function _configure_ebi(p)
+    """Configure full-space EBI for closed-shell PNOF0, PNOF1, PNOF2, PNOF3 and PNOF4."""
+    if !(p.ipnof in (0, 1, 2, 3, 4))
+        throw(ArgumentError("EBI is only implemented for PNOF0, PNOF1, PNOF2, PNOF3 and PNOF4"))
+    end
+    if p.nsoc != 0
+        throw(ArgumentError("EBI currently supports only closed-shell calculations"))
+    end
+
+    nv = p.nbf - p.no1
+    if p.no1 < 0 || p.no1 + p.ndoc != p.nbeta || p.nbeta != p.nalpha
+        throw(ArgumentError("EBI requires consistent NO1, NDOC and NSOC subspaces"))
+    end
+    if !(0 < p.ndoc < nv)
+        throw(ArgumentError("EBI requires active strong and virtual orbitals"))
+    end
+
+    p.ndns = p.ndoc
+    p.nbf5 = p.nbf
+    p.no0 = 0
+    p.nv = nv
+    p.nac = nv
+    p.ncwo = 0
+    p.noptorb = p.nbf
+    p.nvar = round(Int, p.nbf * (p.nbf - 1) / 2)
+    return nothing
+end
+
+function _validate_occupation(p, do_hfidr, do_nofmp2, do_mbpt, do_erpa)
+    if !(p.ipnof in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9))
+        throw(ArgumentError("Unsupported PNOF$(p.ipnof)"))
+    end
+    if p.ipnof in (0, 1, 2, 3, 6) && p.nsoc != 0
+        throw(ArgumentError("PNOF$(p.ipnof) currently supports only closed-shell calculations"))
+    end
+
+    if p.occ_method == "EBI"
+        _configure_ebi(p)
+        if do_hfidr
+            throw(ArgumentError("EBI does not support the pair-based HFIDr guess"))
+        end
+        if do_nofmp2 || do_mbpt || do_erpa
+            throw(ArgumentError("EBI does not support pair-based post-processing"))
+        end
+    elseif p.ipnof in (0, 1, 2, 3)
+        throw(ArgumentError("PNOF0, PNOF1, PNOF2 and PNOF3 require occ_method='EBI'"))
+    elseif !(p.occ_method in ("Softmax", "Trigonometric"))
+        throw(ArgumentError("Unknown occupation method: $(p.occ_method)"))
+    end
+    return nothing
+end
+
 function energy(
     bset,
     p;
@@ -49,6 +101,7 @@ function energy(
     do_fchk = true,
 )
 
+    _validate_occupation(p, do_hfidr, do_nofmp2, do_mbpt, do_erpa)
     _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
     t0 = time()
     println("Computing Integrals")
@@ -114,10 +167,7 @@ function energy(
         elseif p.occ_method == "Softmax"
             gamma = guess_gamma_softmax(p.ndoc, p.ncwo)
         elseif p.occ_method == "EBI"
-            p.nbf5 = p.nbf
-            p.nvar = round(Int, p.nbf * (p.nbf - 1) / 2)
-            p.nv = p.nbf
-            gamma = guess_gamma_ebi(p.ndoc, p.nbf)
+            gamma = guess_gamma_ebi(p.ndoc, p.nbf, p.no1, p.nsoc)
         end
     else
         if p.occ_method == "Trigonometric"
@@ -125,11 +175,26 @@ function energy(
         elseif p.occ_method == "Softmax"
             gamma = n_to_gammas_softmax(n, p)
         elseif p.occ_method == "EBI"
-            p.nbf5 = p.nbf
-            p.nvar = round(Int, p.nbf * (p.nbf - 1) / 2)
-            p.nv = p.nbf
-            gamma = n_to_gammas_ebi(n)
+            gamma = n_to_gammas_ebi(
+                n, p.no1, p.ndoc, p.ndns, p.ipnof in (0, 1, 2, 3)
+            )
         end
+    end
+
+    if p.orb_method == "ID"
+        n, _ = ocupacion(
+            gamma,
+            p.no1,
+            p.ndoc,
+            p.nalpha,
+            p.nv,
+            p.nbf5,
+            p.ndns,
+            p.ncwo,
+            p.occ_method,
+            p.ipnof,
+        )
+        cj12, ck12 = PNOFi_selector(n, p)
     end
 
     elag = zeros(p.nbf, p.nbf)
@@ -169,7 +234,7 @@ function energy(
         ta1 = time()
         if p.orb_method == "ID"
             E_orb, C, nit_orb, success_orb, itlim, fmiug0 =
-                orboptr(C, n, H, I, b_mnl, cj12, ck12, i_ext, itlim, fmiug0, p, printmode)
+                orboptr(C, n, H, I, cj12, ck12, i_ext, itlim, fmiug0, p, printmode)
         elseif p.orb_method == "Rotations"
             E_orb, C, nit_orb, success_orb = orbopt_rotations(gamma, C, H, I, p)
         elseif p.orb_method == "ADAM"
@@ -193,12 +258,6 @@ function energy(
         tot_it_orb += nit_orb
         tot_it_occ += nit_occ
 
-        E = E_orb
-        E_diff = E - E_old
-        E_old = E
-
-        Etmp, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
-
         y = zeros(p.nvar)
         n, dn_dgamma = ocupacion(
             gamma,
@@ -210,8 +269,13 @@ function energy(
             p.ndns,
             p.ncwo,
             p.occ_method,
+            p.ipnof,
         )
         cj12, ck12 = PNOFi_selector(n, p)
+        Etmp, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
+        E = Etmp
+        E_diff = E - E_old
+        E_old = E
         grad_orb = calcorbg(y, n, cj12, ck12, C, H, I, p)
         J_MO, K_MO, H_core = computeJKH_MO(C, H, I, p)
         grad_occ = calcoccg(gamma, J_MO, K_MO, H_core, p)
@@ -370,6 +434,9 @@ function energy2(
     do_fchk = true,
 )
 
+    if p.occ_method == "EBI" || p.ipnof in (0, 1, 2, 3)
+        throw(ArgumentError("energy2 does not support EBI/PNOF0-3; use energy"))
+    end
     _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
     t0 = time()
     println("Computing Integrals")
@@ -426,7 +493,7 @@ function energy2(
     Cguess = check_ortho(Cguess, S, p)
 
     if do_hfidr
-        EHF, Cguess, fmiug0guess = hfidr(Cguess, H, I, b_mnl, E_nuc, p)
+        EHF, Cguess, fmiug0guess = hfidr(Cguess, H, I, E_nuc, p)
     end
 
     if isnothing(C)
@@ -518,6 +585,7 @@ function energy2(
             p.ndns,
             p.ncwo,
             p.occ_method,
+            p.ipnof,
         )
         cj12, ck12 = PNOFi_selector(n, p)
         grad_orb = calcorbg(y, n, cj12, ck12, C, H, I, b_mnl, p)

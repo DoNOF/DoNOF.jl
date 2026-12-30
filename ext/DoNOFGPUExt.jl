@@ -147,8 +147,10 @@ function DoNOF.JKj_RI(C, b_mnl::CuArray, nbf, nbf5, nbfaux)
 
 end
 
-function DoNOF.compute_Lagrange2(C, n, H, b_mnl::CuArray{T, 3}, cj12, ck12, nalpha, nbeta)  where {T <: Union{Float32, Float64}}
+function DoNOF.compute_Lagrange2(C, n, H, b_mnl::CuArray{T, 3}, cj12, ck12, p)  where {T <: Union{Float32, Float64}}
 
+    nalpha = p.nalpha
+    nbeta = p.nbeta
     nbf = size(C)[1]
     nbfaux = size(b_mnl)[3]
     nbf5 = size(n)[1]
@@ -167,9 +169,10 @@ function DoNOF.compute_Lagrange2(C, n, H, b_mnl::CuArray{T, 3}, cj12, ck12, nalp
     cj12 = CuArray{typeof(b_mnl).parameters[1]}(cj12)
     ck12 = CuArray{typeof(b_mnl).parameters[1]}(ck12)
     n = CuArray{typeof(b_mnl).parameters[1]}(n)
+    n_diagonal = DoNOF.diagonal_coulomb_weights(n, p)
 
-    n_beta = view(n, 1:nbeta)
-    n_alpha = view(n, nalpha+1:nbf5)
+    n_beta = view(n_diagonal, 1:nbeta)
+    n_alpha = view(n_diagonal, nalpha+1:nbf5)
     Hmat_nbf5 = view(H_mat, 1:nbf, 1:nbf5)
     grad_nbf5 = view(elag, 1:nbf, 1:nbf5)
     grad_nbeta = view(elag, 1:nbf, 1:nbeta)
@@ -245,8 +248,10 @@ function DoNOF.compute_Lagrange2(C, n, H, b_mnl::CuArray{T, 3}, cj12, ck12, nalp
 end
 
 
-function DoNOF.compute_Lagrange2(C, n, H, I::CuArray{T, 4}, cj12, ck12, nalpha, nbeta)  where {T <: Union{Float32, Float64}}
+function DoNOF.compute_Lagrange2(C, n, H, I::CuArray{T, 4}, cj12, ck12, p)  where {T <: Union{Float32, Float64}}
 
+    nalpha = p.nalpha
+    nbeta = p.nbeta
     nbf = size(C)[1]
     nbf5 = size(n)[1]
     C = CuArray{typeof(I).parameters[1]}(C)
@@ -264,9 +269,10 @@ function DoNOF.compute_Lagrange2(C, n, H, I::CuArray{T, 4}, cj12, ck12, nalpha, 
     cj12 = CuArray{typeof(I).parameters[1]}(cj12)
     ck12 = CuArray{typeof(I).parameters[1]}(ck12)
     n = CuArray{typeof(I).parameters[1]}(n)
+    n_diagonal = DoNOF.diagonal_coulomb_weights(n, p)
 
-    n_beta = view(n, 1:nbeta)
-    n_alpha = view(n, nalpha+1:nbf5)
+    n_beta = view(n_diagonal, 1:nbeta)
+    n_alpha = view(n_diagonal, nalpha+1:nbf5)
     Hmat_nbf5 = view(H_mat, 1:nbf, 1:nbf5)
     grad_nbf5 = view(elag, 1:nbf, 1:nbf5)
     grad_nbeta = view(elag, 1:nbf, 1:nbeta)
@@ -307,41 +313,29 @@ end
 
 function DoNOF.computeF_RC(J::CuArray, K, n, H, cj12, ck12, p)
 
-    ini = 0
-    if (p.no1 > 1)
-        ini = p.no1
-    end
-
     # Matriz de Fock Generalizada
     n = CuArray{typeof(J).parameters[1]}(n)
+    n_diagonal = DoNOF.diagonal_coulomb_weights(n, p)
     H = CuArray{typeof(J).parameters[1]}(H)
 
-    # nH
     @tullio F[i, m, s] := n[i] * H[m, s]
 
-    # -C^K K
-    ck12_ini_nbf5 = view(ck12, ini+1:p.nbf5, ini+1:p.nbf5)
-    ck12_ini_nbf5[diagind(ck12_ini_nbf5)] .= 0.0
-    ck12_gpu = CuArray{typeof(J).parameters[1]}(ck12)
+    ck12_gpu = CuArray{typeof(J).parameters[1]}(DoNOF._offdiagonal(ck12))
     @tensor F[i, m, n] += -ck12_gpu[i, j] * K[j, m, n]
     CUDA.unsafe_free!(ck12_gpu)
     CUDA.unsafe_free!(K)
 
-    # C^J J
-    cj12_ini_nbf5 = view(cj12, ini+1:p.nbf5, ini+1:p.nbf5)
-    cj12_ini_nbf5[diagind(cj12_ini_nbf5)] .= 0.0
-    cj12_gpu = CuArray{typeof(J).parameters[1]}(cj12)
+    cj12_gpu = CuArray{typeof(J).parameters[1]}(DoNOF._offdiagonal(cj12))
     @tensor F[i, m, n] += cj12_gpu[i, j] * J[j, m, n]
     CUDA.unsafe_free!(cj12_gpu)
 
-    # nJ
-    n_ini_beta = n[ini+1:p.nbeta]
-    J_ini_beta = J[ini+1:p.nbeta, 1:p.nbf, 1:p.nbf]
-    F[ini+1:p.nbeta, 1:p.nbf, 1:p.nbf] += n_ini_beta .* J_ini_beta
-    CUDA.unsafe_free!(n_ini_beta)
-    CUDA.unsafe_free!(J_ini_beta)
+    n_beta = n_diagonal[1:p.nbeta]
+    J_beta = J[1:p.nbeta, 1:p.nbf, 1:p.nbf]
+    F[1:p.nbeta, 1:p.nbf, 1:p.nbf] += n_beta .* J_beta
+    CUDA.unsafe_free!(n_beta)
+    CUDA.unsafe_free!(J_beta)
 
-    n_alpha_nbf5 = n[p.nalpha+1:p.nbf5]
+    n_alpha_nbf5 = n_diagonal[p.nalpha+1:p.nbf5]
     J_alpha_nbf5 = J[p.nalpha+1:p.nbf5, 1:p.nbf, 1:p.nbf]
     F[p.nalpha+1:p.nbf5, 1:p.nbf, 1:p.nbf] += n_alpha_nbf5 .* J_alpha_nbf5
     CUDA.unsafe_free!(n_alpha_nbf5)

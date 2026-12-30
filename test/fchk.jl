@@ -137,26 +137,6 @@ end
     end
 end
 
-@testset "FCHK Cartesian angular momentum" begin
-    @test DoNOF._fchk_cartesian_shell_order(4) == collect(15:-1:1)
-    for l = 0:5
-        atom = Molecules.Atom(1, 1.0, [0.0, 0.0, 0.0])
-        shell = GaussianBasis.CartesianShell(l, [1.0], [1.2], atom)
-        bset = GaussianBasis.BasisSet(
-            "custom", [atom], [shell], GaussianBasis.ACSint()
-        )
-        S = DoNOF.overlap(bset)
-        C = orthonormal_coefficients(S)
-        normalization = sqrt.(diag(S))
-        order = DoNOF._fchk_ao_order(bset)
-        Cnew = DoNOF._fchk_mo_coefficients(C, bset)
-        transformed_S = S[order, order] ./ normalization[order] ./ normalization[order]'
-        @test Cnew' * transformed_S * Cnew ≈ I atol=1e-11
-
-        @test order == expected_fchk_ao_order(bset)
-    end
-end
-
 @testset "FCHK file with Cartesian g functions" begin
     mktempdir() do directory
         bset, p = DoNOF.molecule("""

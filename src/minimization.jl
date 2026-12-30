@@ -1,4 +1,4 @@
-function hfidr(C, H, I, b_mnl, E_nuc, p; printmode = true)
+function hfidr(C, H, I, E_nuc, p; printmode = true)
 
     no1_ori = p.no1
     p.no1 = p.nbeta
@@ -28,7 +28,7 @@ function hfidr(C, H, I, b_mnl, E_nuc, p; printmode = true)
         )
     end
 
-    E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
+    E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
     fmiug0 = nothing
 
     ext = true
@@ -51,7 +51,7 @@ function hfidr(C, H, I, b_mnl, E_nuc, p; printmode = true)
             fmiug0, W = eigen(fmiug)
             @tullio Cnew[i, j] := C[i, k] * W[k, j]
             C = Cnew
-            E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
+            E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
 
             E_diff = E - E_old
             if (abs(E_diff) < p.thresheid)
@@ -97,15 +97,51 @@ function hfidr(C, H, I, b_mnl, E_nuc, p; printmode = true)
 
 end
 
+function _occupation_trial_energy(gamma, J_MO, K_MO, H_core, p)
+    if p.occ_method != "EBI"
+        return calcocce(gamma, J_MO, K_MO, H_core, p)
+    end
+    try
+        return calcocce(gamma, J_MO, K_MO, H_core, p)
+    catch err
+        if err isa ErrorException && occursin("EBI", err.msg)
+            return Inf
+        end
+        rethrow()
+    end
+end
+
+function _occupation_trial_gradient(gamma, J_MO, K_MO, H_core, p)
+    if p.occ_method != "EBI"
+        return calcoccg(gamma, J_MO, K_MO, H_core, p)
+    end
+    try
+        return calcoccg(gamma, J_MO, K_MO, H_core, p)
+    catch err
+        if err isa ErrorException && occursin("EBI", err.msg)
+            return zeros(p.nv)
+        end
+        rethrow()
+    end
+end
+
 function occoptr(gamma, C, H, I, freeze_occ, p)
 
     if p.ndoc > 0 && !freeze_occ
         J_MO, K_MO, H_core = computeJKH_MO(C, H, I, p)
+        optimizer = if p.occ_method == "EBI"
+            ConjugateGradient(
+                alphaguess = Optim.LineSearches.InitialStatic(alpha = 1.0),
+                linesearch = Optim.LineSearches.BackTracking(),
+            )
+        else
+            ConjugateGradient()
+        end
         res = optimize(
-            gamma -> calcocce(gamma, J_MO, K_MO, H_core, p),
-            gamma -> calcoccg(gamma, J_MO, K_MO, H_core, p),
+            gamma -> _occupation_trial_energy(gamma, J_MO, K_MO, H_core, p),
+            gamma -> _occupation_trial_gradient(gamma, J_MO, K_MO, H_core, p),
             gamma,
-            ConjugateGradient(),
+            optimizer,
             Optim.Options(g_abstol = p.threshen),
             inplace = false,
         )
@@ -126,6 +162,7 @@ function occoptr(gamma, C, H, I, freeze_occ, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
 
@@ -137,12 +174,12 @@ function occoptr(gamma, C, H, I, freeze_occ, p)
 
 end
 
-function orboptr(C, n, H, I, b_mnl, cj12, ck12, i_ext, itlim, fmiug0, p, printmode = true)
+function orboptr(C, n, H, I, cj12, ck12, i_ext, itlim, fmiug0, p, printmode = true)
 
     i_int = 0
     success_orb = false
 
-    E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
+    E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
 
     if maxdiff < p.threshl
         success_orb = true
@@ -190,7 +227,7 @@ function orboptr(C, n, H, I, b_mnl, cj12, ck12, i_ext, itlim, fmiug0, p, printmo
         @tullio Cnew[i, j] := C[i, k] * eigvec[k, j]
         C = Cnew
 
-        E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
+        E, elag, sumdiff, maxdiff = ENERGY1r(C, n, H, I, cj12, ck12, p)
 
         E_diff2 = E - E_old2
 
@@ -213,6 +250,7 @@ function orbopt_rotations(gamma, C, H, I, b_mnl, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
 
@@ -249,9 +287,10 @@ function orbopt_demon(gamma, C, H, I, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
-    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
     E = computeE_elec(Hmat, n, elag, p)
 
     alpha = p.alpha
@@ -313,7 +352,7 @@ function orbopt_demon(gamma, C, H, I, p)
         y = -alpha * mhat ./ (sqrt.(vhat_max .+ 10^-16)) #AMSgrad
         C = rotate_orbital(y, C, p)
 
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
         E = computeE_elec(Hmat, n, elag, p)
         if E < best_E
             best_C = C
@@ -350,9 +389,10 @@ function orbopt_adam(gamma, C, H, I, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
-    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
     E = computeE_elec(Hmat, n, elag, p)
 
     alpha = p.alpha
@@ -408,7 +448,7 @@ function orbopt_adam(gamma, C, H, I, p)
         #println(y)
         C = rotate_orbital(y, C, p)
 
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
         E = computeE_elec(Hmat, n, elag, p)
         #println(i," ",E," ", E < best_E," ",norm(grads)," ",maximum(abs.(grads)))
         if E < best_E
@@ -446,9 +486,10 @@ function orbopt_adabelief(gamma, C, H, I, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
-    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
     E = computeE_elec(Hmat, n, elag, p)
 
     alpha = p.alpha
@@ -504,7 +545,7 @@ function orbopt_adabelief(gamma, C, H, I, p)
         #println(y)
         C = rotate_orbital(y, C, p)
 
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
         E = computeE_elec(Hmat, n, elag, p)
         #println(i," ",E," ", E < best_E," ",norm(grads)," ",maximum(abs.(grads)))
         if E < best_E
@@ -543,9 +584,10 @@ function orbopt_yogi(gamma, C, H, I, p)
         p.ndns,
         p.ncwo,
         p.occ_method,
+        p.ipnof,
     )
     cj12, ck12 = PNOFi_selector(n, p)
-    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+    elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
     E = computeE_elec(Hmat, n, elag, p)
 
     alpha = p.alpha
@@ -597,7 +639,7 @@ function orbopt_yogi(gamma, C, H, I, p)
         y = -alpha * mhat ./ (sqrt.(vhat_max .+ 10^-16))
         C = rotate_orbital(y, C, p)
 
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
         E = computeE_elec(Hmat, n, elag, p)
         #println(i," ",E," ", E < best_E," ",norm(grads)," ",maximum(abs.(grads)))
         if E < best_E

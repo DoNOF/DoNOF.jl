@@ -212,20 +212,19 @@ function guess_gamma_softmax(ndoc, ncwo)
     return γ
 end
 
-function guess_gamma_ebi(ndoc, nbf)
-    """Compute a guess for gammas in the softmax parameterization
-    of the occupation numbers"""
-
-    #TODO: Add equations and look to reduce a variable
-
-    nv = nbf
-    γ = zeros(nv)
-    for i = 1:ndoc
-        γ[i] = erfinv(2 * 0.999 - 1)
+function guess_gamma_ebi(ndoc, nbf, no1 = 0, nsoc = 0)
+    """Return a finite EBI guess; interior targets satisfy the sum rule directly."""
+    nv = nbf - no1 - nsoc
+    if no1 < 0 || nsoc < 0 || ndoc < 0 || nv <= 0 || ndoc > nv
+        throw(ArgumentError("Invalid EBI occupation subspaces"))
     end
-    val = ndoc * (1.0 - 0.999)
-    for i = (ndoc+1):nv
-        γ[i] = erfinv(2 * val / nv - 1)
+    if ndoc == 0 || ndoc == nv
+        return zeros(nv)
     end
-    return γ
+
+    gamma = zeros(nv)
+    gamma[1:ndoc] .= erfinv(2 * 0.999 - 1)
+    weak_occupation = ndoc * (1.0 - 0.999) / (nv - ndoc)
+    gamma[(ndoc+1):nv] .= erfinv(2 * weak_occupation - 1)
+    return gamma
 end

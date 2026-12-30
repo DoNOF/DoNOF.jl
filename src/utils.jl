@@ -11,13 +11,15 @@ function compute_Lagrange2(
     b_mnl::Array{Float64,3},
     cj12::Matrix{Float64},
     ck12::Matrix{Float64},
-    nalpha::Int64,
-    nbeta::Int64,
+    p,
 )
 
+    nalpha = p.nalpha
+    nbeta = p.nbeta
     nbf = size(C)[1]
     nbfaux = size(b_mnl)[3]
     nbf5 = size(n)[1]
+    n_diagonal = diagonal_coulomb_weights(n, p)
     cj12 = _offdiagonal(cj12)
     ck12 = _offdiagonal(ck12)
 
@@ -29,8 +31,8 @@ function compute_Lagrange2(
 
     elag = zeros(nbf, nbf)
 
-    n_beta = view(n, 1:nbeta)
-    n_alpha = view(n, (nalpha+1):nbf5)
+    n_beta = view(n_diagonal, 1:nbeta)
+    n_alpha = view(n_diagonal, (nalpha+1):nbf5)
     Hmat_nbf5 = view(H_mat, 1:nbf, 1:nbf5)
     grad_nbf5 = view(elag, 1:nbf, 1:nbf5)
     grad_nbeta = view(elag, 1:nbf, 1:nbeta)
@@ -74,12 +76,14 @@ function compute_Lagrange2(
     I::Array{Float64,4},
     cj12::Matrix{Float64},
     ck12::Matrix{Float64},
-    nalpha::Int64,
-    nbeta::Int64,
+    p,
 )
 
+    nalpha = p.nalpha
+    nbeta = p.nbeta
     nbf = size(C)[1]
     nbf5 = size(n)[1]
+    n_diagonal = diagonal_coulomb_weights(n, p)
     cj12 = _offdiagonal(cj12)
     ck12 = _offdiagonal(ck12)
     Cnbf5 = view(C, 1:nbf, 1:nbf5)
@@ -93,8 +97,8 @@ function compute_Lagrange2(
 
     elag = zeros(nbf, nbf)
 
-    n_beta = view(n, 1:nbeta)
-    n_alpha = view(n, (nalpha+1):nbf5)
+    n_beta = view(n_diagonal, 1:nbeta)
+    n_alpha = view(n_diagonal, (nalpha+1):nbf5)
     Hmat_nbf5 = view(H_mat, 1:nbf, 1:nbf5)
     grad_nbf5 = view(elag, 1:nbf, 1:nbf5)
     grad_nbeta = view(elag, 1:nbf, 1:nbeta)
@@ -123,11 +127,17 @@ function compute_Lagrange2(
 
 end
 
+function compute_Lagrange2(C, n, H, I, cj12, ck12, nalpha::Int64, nbeta::Int64)
+    # The former signature predates PNOF0/1 and therefore uses the legacy n_p weight.
+    legacy_p = (nalpha = nalpha, nbeta = nbeta, ipnof = 4)
+    return compute_Lagrange2(C, n, H, I, cj12, ck12, legacy_p)
+end
+
 
 function ENERGY1r(C, n, H, I, cj12, ck12, p)
 
     if (p.no1 == 0)
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p.nalpha, p.nbeta)
+        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
         E = computeE_elec(Hmat, n, elag, p)
     else
         J, K = computeJKj(C, I, p)
@@ -149,17 +159,18 @@ function computeF_RC(J, K, n, H, cj12, ck12, p)
 
     # Matriz de Fock Generalizada
     F = zeros(p.nbf5, p.nbf, p.nbf)
+    n_diagonal = diagonal_coulomb_weights(n, p)
 
     # nH
     @tullio F[i, m, s] += n[i] * H[m, s]
 
     # nJ
     F_beta = view(F, 1:p.nbeta, :, :)
-    n_beta = view(n, 1:p.nbeta)
+    n_beta = view(n_diagonal, 1:p.nbeta)
     J_beta = view(J, 1:p.nbeta, :, :)
     @tullio F_beta[i, m, n] += n_beta[i] * J_beta[i, m, n]
     F_alpha_nbf5 = view(F, (p.nalpha+1):p.nbf5, :, :)
-    n_alpha_nbf5 = view(n, (p.nalpha+1):p.nbf5)
+    n_alpha_nbf5 = view(n_diagonal, (p.nalpha+1):p.nbf5)
     J_alpha_nbf5 = view(J, (p.nalpha+1):p.nbf5, :, :)
     @tullio F_alpha_nbf5[i, m, n] += n_alpha_nbf5[i] * J_alpha_nbf5[i, m, n]
 
@@ -570,20 +581,49 @@ function rotate_orbital(y, C, p)
 
 end
 
-function n_to_gammas_ebi(n)
-    """Transform n to gammas in the ebi encoding
-
-    x_p = erf^-1 (2n_p - 1)
-
-    """
-
-    nv = size(n)[1]
-    gamma = zeros(nv)
-    for i = 1:nv
-        gamma[i] = erfinv(2 * n[i] - 1)
+function ebi_variable_indices(no1, ndoc, ndns, nbf5)
+    """Indices optimized by EBI; frozen and singly occupied orbitals are fixed."""
+    if no1 < 0 || ndoc < 0 || ndns < ndoc || no1 + ndns > nbf5
+        throw(ArgumentError("Invalid EBI occupation subspaces"))
     end
-    return gamma
+    strong = collect((no1+1):(no1+ndoc))
+    virtual = collect((no1+ndns+1):nbf5)
+    return vcat(strong, virtual)
+end
 
+function n_to_gammas_ebi(
+    n,
+    no1 = 0,
+    ndoc = nothing,
+    ndns = nothing,
+    enforce_strong_virtual = false,
+)
+    """Transform active occupations, keeping restart variables finite at endpoints."""
+    n = Float64.(n)
+    if ndims(n) != 1 || !all(isfinite, n) || any(n .< 0.0) || any(n .> 1.0)
+        throw(ArgumentError("EBI occupations must be a finite one-dimensional array in [0, 1]"))
+    end
+    if ndoc !== nothing
+        if ndns === nothing
+            throw(ArgumentError("ndns is required when selecting EBI variable occupations"))
+        end
+        n = n[ebi_variable_indices(no1, ndoc, ndns, length(n))]
+    end
+    if enforce_strong_virtual
+        if ndoc === nothing
+            throw(ArgumentError("ndoc is required to invert bounded EBI occupations"))
+        end
+        if any(n[1:ndoc] .< 0.5) || any(n[(ndoc+1):end] .> 0.5)
+            throw(ArgumentError(
+                "Bounded EBI requires strong occupations >= 0.5 and virtual occupations <= 0.5"
+            ))
+        end
+        n = copy(n)
+        n[1:ndoc] .= 2.0 .* n[1:ndoc] .- 1.0
+        n[(ndoc+1):end] .*= 2.0
+    end
+    tolerance = eps(Float64)
+    return erfinv.(2.0 .* clamp.(n, tolerance, 1.0 - tolerance) .- 1.0)
 end
 
 function n_to_gammas_softmax(n, p)

@@ -22,9 +22,10 @@ function compute_geom_gradients(bset,n,C,cj12,ck12,elag,p)
 
     cj12 = _offdiagonal(cj12)
     ck12 = _offdiagonal(ck12)
+    n_diagonal = diagonal_coulomb_weights(n, p)
 
-    n_beta = @view n[1:p.nbeta]
-    n_bf5 = @view n[p.nalpha+1:p.nbf5]
+    n_beta = @view n_diagonal[1:p.nbeta]
+    n_bf5 = @view n_diagonal[p.nalpha+1:p.nbf5]
 
     C_beta = @view C[1:end, 1:p.nbeta]
     C_bf5 = @view C[1:end, p.nalpha+1:p.nbf5]
