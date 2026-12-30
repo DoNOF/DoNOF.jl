@@ -12,7 +12,7 @@ function freq(mol::String, bset_ref, p_ref)
     # Reference Single Point
     bset, _ = DoNOF.molecule(mol_at_cm, bset_ref.name, spherical = true)
     p = deepcopy(p_ref)
-    E, C_ref, n_ref = DoNOF.energy(bset, p)
+    E, C_ref, n_ref = DoNOF.energy(bset, p, do_dipole = false)
 
     # Numerical hessian (coords in bohr)
     coords = coords .* ANGSTROM_TO_BOHR
@@ -87,7 +87,7 @@ function e_linearized(x, symbols, spin_mult, C, n, bset_ref, p_ref)
 
     p = deepcopy(p_ref)
 
-    E, C, n = DoNOF.energy(bset, p, C = C, n = n)
+    E, C, n = DoNOF.energy(bset, p, C = C, n = n, do_dipole = false)
 
     return E
 end
@@ -102,7 +102,7 @@ function g_linearized(x, symbols, spin_mult, C, n, bset_ref, p_ref)
 
     p = deepcopy(p_ref)
 
-    g, E, C, n = DoNOF.energy(bset, p, C = C, n = n, do_gradients = true)
+    g, E, C, n = DoNOF.energy(bset, p, C = C, n = n, do_gradients = true, do_dipole = false)
 
     return vec(g')
 end

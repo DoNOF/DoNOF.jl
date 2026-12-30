@@ -125,7 +125,6 @@ function occoptr(gamma, C, H, I, freeze_occ, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -213,7 +212,6 @@ function orbopt_rotations(gamma, C, H, I, b_mnl, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -250,7 +248,6 @@ function orbopt_demon(gamma, C, H, I, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -352,7 +349,6 @@ function orbopt_adam(gamma, C, H, I, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -449,7 +445,6 @@ function orbopt_adabelief(gamma, C, H, I, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -547,7 +542,6 @@ function orbopt_yogi(gamma, C, H, I, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -644,7 +638,7 @@ end
 #    #    gamma = x[p.nvar+1:end]
 #    #    C = rotate_orbital(y,C,p)
 #
-#    #    n,dR = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.HighSpin,p.occ_method)
+#    #    n,dR = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.occ_method)
 #
 #
 #
@@ -659,7 +653,6 @@ end
 #        p.nbf5,
 #        p.ndns,
 #        p.ncwo,
-#        p.HighSpin,
 #        p.occ_method,
 #    )
 #    cj12, ck12 = PNOFi_selector(n, p)
@@ -745,7 +738,6 @@ end
 #            p.nbf5,
 #            p.ndns,
 #            p.ncwo,
-#            p.HighSpin,
 #            p.occ_method,
 #        )
 #        cj12, ck12 = PNOFi_selector(n, p)
@@ -777,7 +769,6 @@ end
 #        p.nbf5,
 #        p.ndns,
 #        p.ncwo,
-#        p.HighSpin,
 #        p.occ_method,
 #    )
 #    return E, C, gamma, n#,res.iterations,res.g_converged
@@ -797,7 +788,7 @@ end
 #    gamma = x[p.nvar+1:end]
 #    C = rotate_orbital(y,C,p)
 #
-#    n,dR = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.HighSpin,p.occ_method)
+#    n,dR = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.occ_method)
 #
 #    return E,C,gamma,n,res.iterations,res.g_converged
 #end

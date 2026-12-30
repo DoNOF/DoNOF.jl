@@ -65,6 +65,117 @@ function compute_integrals(bset, p)
 
 end
 
+function _dipole_pair!(out, B1::CartesianShell, B2::CartesianShell)
+    # Momento <r> con la misma recurrencia y normalización que generate_S_pair!.
+    out .= 0.0
+    am1 = B1.l
+    am2 = B2.l
+    bohr_to_angstrom = GaussianBasis.Molecules.bohr_to_angstrom
+    A = B1.atom.xyz ./ bohr_to_angstrom
+    B = B2.atom.xyz ./ bohr_to_angstrom
+
+    E = similar(A, 3, am1 + am2 + 2, am1 + 1, am2 + 1)
+    E .= 0.0
+    for (ca, a) in zip(B1.coef, B1.exp)
+        for (cb, b) in zip(B2.coef, B2.exp)
+            p = a + b
+            P = (a * A + b * B) / p
+            prefac = ca * cb * (π / p)^1.5
+            GaussianBasis.Acsint.generate_E_matrix!(E, am1, am2, P, A, B, a, b)
+
+            index1 = 1
+            for l1 = am1:-1:0
+                for n1 = 0:am1-l1
+                    m1 = am1 - l1 - n1
+                    index2 = 1
+                    for l2 = am2:-1:0
+                        for n2 = 0:am2-l2
+                            m2 = am2 - l2 - n2
+                            ex = E[1, 1, l1+1, l2+1]
+                            ey = E[2, 1, m1+1, m2+1]
+                            ez = E[3, 1, n1+1, n2+1]
+                            out[index1, index2, 1] +=
+                                (P[1] * ex + E[1, 2, l1+1, l2+1]) * ey * ez * prefac
+                            out[index1, index2, 2] +=
+                                ex * (P[2] * ey + E[2, 2, m1+1, m2+1]) * ez * prefac
+                            out[index1, index2, 3] +=
+                                ex * ey * (P[3] * ez + E[3, 2, n1+1, n2+1]) * prefac
+                            index2 += 1
+                        end
+                    end
+                    index1 += 1
+                end
+            end
+        end
+    end
+    return out
+end
+
+function _cartesian_dipole(bset)
+    out = zeros(bset.nbas, bset.nbas, 3)
+    nvals = GaussianBasis.num_basis.(bset.basis)
+    offsets = [sum(nvals[1:(i-1)]) for i = 1:bset.nshells]
+
+    Threads.@threads for j = 1:bset.nshells
+        for i = 1:j
+            ni = nvals[i]
+            nj = nvals[j]
+            block = zeros(ni, nj, 3)
+            _dipole_pair!(block, bset.basis[i], bset.basis[j])
+            ir = (offsets[i]+1):(offsets[i]+ni)
+            jr = (offsets[j]+1):(offsets[j]+nj)
+            out[ir, jr, :] .= block
+            if i != j
+                out[jr, ir, :] .= permutedims(block, (2, 1, 3))
+            end
+        end
+    end
+    return out
+end
+
+function compute_dipole_integrals(bset, p)
+    if p.spherical
+        return GaussianBasis.dipole(bset)
+    else
+        return _cartesian_dipole(bset)
+    end
+end
+
+function compute_dipole(bset, n, C, p; origin = nothing, Dipole = nothing)
+    """Electronic, nuclear and total dipoles in atomic units.
+
+    `origin` is given in Angstrom, as are the GaussianBasis coordinates. The
+    default is the center of mass. `Dipole` can reuse a previously computed
+    tensor with elements <mu|r|nu> in bohr.
+    """
+    if isnothing(Dipole)
+        Dipole = compute_dipole_integrals(bset, p)
+    end
+
+    bohr_to_angstrom = GaussianBasis.Molecules.bohr_to_angstrom
+    coords = [atom.xyz[d] for atom in bset.atoms, d = 1:3] ./ bohr_to_angstrom
+    origin_angstrom = isnothing(origin) ? center_of_mass(bset)[2] : origin
+    if length(origin_angstrom) != 3
+        throw(ArgumentError("Dipole origin must contain three coordinates in Angstrom"))
+    end
+    origin_bohr = collect(origin_angstrom) ./ bohr_to_angstrom
+
+    C_active = view(C, :, 1:p.nbf5)
+    weights = 2 .* n[1:p.nbf5]
+
+    @tullio density[m, n] := C_active[m, i] * weights[i] * C_active[n, i]
+    electronic = zeros(3)
+    @tullio electronic[k] += -Dipole[m, n, k] * density[m, n]
+    electronic .+= sum(weights) .* origin_bohr
+
+    charges = [atom.Z for atom in bset.atoms]
+    nuclear = [
+        sum(charges[a] * (coords[a, k] - origin_bohr[k]) for a = 1:p.natoms) for k = 1:3
+    ]
+
+    return electronic, nuclear, electronic + nuclear
+end
+
 function Iaux(G::Matrix{Float64}, I::Array{Float64,3})
 
     nbf = size(I)[1]

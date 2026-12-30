@@ -1,3 +1,9 @@
+function _offdiagonal(a)
+    b = copy(a)
+    b[diagind(b)] .= 0.0
+    return b
+end
+
 function compute_Lagrange2(
     C::Matrix{Float64},
     n::Vector{Float64},
@@ -12,6 +18,8 @@ function compute_Lagrange2(
     nbf = size(C)[1]
     nbfaux = size(b_mnl)[3]
     nbf5 = size(n)[1]
+    cj12 = _offdiagonal(cj12)
+    ck12 = _offdiagonal(ck12)
 
     Cnbf5 = view(C, 1:nbf, 1:nbf5)
     @tullio grad=false tmp[m, j] := H[m, nn] * Cnbf5[nn, j]
@@ -72,6 +80,8 @@ function compute_Lagrange2(
 
     nbf = size(C)[1]
     nbf5 = size(n)[1]
+    cj12 = _offdiagonal(cj12)
+    ck12 = _offdiagonal(ck12)
     Cnbf5 = view(C, 1:nbf, 1:nbf5)
     @tullio tmp[m, j] := H[m, nn] * Cnbf5[nn, j]
     @tullio H_mat[i, j] := C[m, i] * tmp[m, j]
@@ -140,32 +150,25 @@ function computeF_RC(J, K, n, H, cj12, ck12, p)
     # Matriz de Fock Generalizada
     F = zeros(p.nbf5, p.nbf, p.nbf)
 
-    ini = 0
-    if (p.no1 > 1)
-        ini = p.no1
-    end
-
     # nH
     @tullio F[i, m, s] += n[i] * H[m, s]
 
     # nJ
-    F_ini_beta = view(F,((ini+1):p.nbeta),:,:)
-    n_ini_beta = view(n, (ini+1):p.nbeta)
-    J_ini_beta = view(J,((ini+1):p.nbeta),:,:)
-    @tullio F_ini_beta[i, m, n] += n_ini_beta[i] * J_ini_beta[i, m, n]
-    F_alpha_nbf5 = view(F,((p.nalpha+1):p.nbf5),:,:)
+    F_beta = view(F, 1:p.nbeta, :, :)
+    n_beta = view(n, 1:p.nbeta)
+    J_beta = view(J, 1:p.nbeta, :, :)
+    @tullio F_beta[i, m, n] += n_beta[i] * J_beta[i, m, n]
+    F_alpha_nbf5 = view(F, (p.nalpha+1):p.nbf5, :, :)
     n_alpha_nbf5 = view(n, (p.nalpha+1):p.nbf5)
-    J_alpha_nbf5 = view(J,((p.nalpha+1):p.nbf5),:,:)
+    J_alpha_nbf5 = view(J, (p.nalpha+1):p.nbf5, :, :)
     @tullio F_alpha_nbf5[i, m, n] += n_alpha_nbf5[i] * J_alpha_nbf5[i, m, n]
 
     # C^J J
-    cj12_ini_nbf5 = view(cj12, (ini+1):p.nbf5, (ini+1):p.nbf5)
-    cj12_ini_nbf5[diagind(cj12_ini_nbf5)] .= 0.0
+    cj12 = _offdiagonal(cj12)
     @tullio F[i, m, n] += cj12[i, j] * J[j, m, n]
 
     # -C^K K
-    ck12_ini_nbf5 = view(ck12, (ini+1):p.nbf5, (ini+1):p.nbf5)
-    ck12_ini_nbf5[diagind(ck12_ini_nbf5)] .= 0.0
+    ck12 = _offdiagonal(ck12)
     @tullio F[i, m, n] += -ck12[i, j] * K[j, m, n]
 
     return F
@@ -196,15 +199,10 @@ function computeE_elec(H, C, n, elag, p)
     n_beta = view(n, 1:p.nbeta)
     C_beta = view(C, :, 1:p.nbeta)
     @tullio E += n_beta[i] * C_beta[m, i] * H[m, n] * C_beta[n, i]
-    if (!p.HighSpin)
-        n_beta_alpha = view(n, (p.nbeta+1):p.nalpha)
-        C_beta_alpha = view(C, :, (p.nbeta+1):p.nalpha)
-        @tullio avx = false E +=
-            n_beta_alpha[i] * C_beta_alpha[m, i] * H[m, n] * C_beta_alpha[n, i]
-    elseif (p.HighSpin)
-        C_beta_alpha = view(C, :, (p.nbeta+1):p.nalpha)
-        @tullio avx = false E += 0.5 * C_beta_alpha[m, i] * H[m, n] * C_beta_alpha[n, i]
-    end
+    n_beta_alpha = view(n, (p.nbeta+1):p.nalpha)
+    C_beta_alpha = view(C, :, (p.nbeta+1):p.nalpha)
+    @tullio avx = false E +=
+        n_beta_alpha[i] * C_beta_alpha[m, i] * H[m, n] * C_beta_alpha[n, i]
     n_alpha_nbf5 = view(n, (p.nalpha+1):p.nbf5)
     C_alpha_nbf5 = view(C, :, (p.nalpha+1):p.nbf5)
     @tullio E += n_alpha_nbf5[i] * C_alpha_nbf5[m, i] * H[m, n] * C_alpha_nbf5[n, i]
@@ -303,7 +301,7 @@ function compute_E_nuc(bset, p)
         for j = (i+1):p.natoms
             E_nuc +=
                 bset.atoms[i].Z * bset.atoms[j].Z /
-                (norm(bset.atoms[i].xyz - bset.atoms[j].xyz) * 1.88973)
+                (norm(bset.atoms[i].xyz - bset.atoms[j].xyz) * 1.8897261246)
         end
     end
 
@@ -318,15 +316,15 @@ function compute_grad_nuc(bset, p)
         for j = 1:k-1
 	    for d in 1:3
 	    grad[k,d] +=
-	    - bset.atoms[k].Z * bset.atoms[j].Z * (bset.atoms[k].xyz[d] - bset.atoms[j].xyz[d]) * 1.88973 /
-                (norm(bset.atoms[k].xyz - bset.atoms[j].xyz) * 1.88973) ^ 3
+	    - bset.atoms[k].Z * bset.atoms[j].Z * (bset.atoms[k].xyz[d] - bset.atoms[j].xyz[d]) * 1.8897261246 /
+                (norm(bset.atoms[k].xyz - bset.atoms[j].xyz) * 1.8897261246) ^ 3
 	    end
         end
         for j = (k+1):p.natoms
 	    for d in 1:3
 	    grad[k,d] +=
-	    - bset.atoms[k].Z * bset.atoms[j].Z * (bset.atoms[k].xyz[d] - bset.atoms[j].xyz[d]) * 1.88973/
-                (norm(bset.atoms[k].xyz - bset.atoms[j].xyz) * 1.88973) ^ 3
+	    - bset.atoms[k].Z * bset.atoms[j].Z * (bset.atoms[k].xyz[d] - bset.atoms[j].xyz[d]) * 1.8897261246/
+                (norm(bset.atoms[k].xyz - bset.atoms[j].xyz) * 1.8897261246) ^ 3
 	    end
         end
     end 
@@ -430,22 +428,28 @@ end
 
 function check_ortho(C, S, p)
 
+    expected_shape = (p.nbf, p.nbf)
+    if size(C) != expected_shape || size(S) != expected_shape
+        throw(ArgumentError("C and S must both have shape $expected_shape"))
+    end
+
     # Revisa ortonormalidad
-    orthonormality = true
     CTSC = C' * S * C
     ortho_deviation = abs.(CTSC - I)
-    if (maximum(ortho_deviation) > 10^-6)
-        orthonormality = false
-    end
-    if !orthonormality
+    max_deviation = all(isfinite, ortho_deviation) ? maximum(ortho_deviation) : Inf
+    if max_deviation > 10^-6
         @printf(
             "Orthonormality violations %i, Maximum Violation %f\n",
             sum(ortho_deviation .> 10^-6),
-            maximum(ortho_deviation)
+            max_deviation
         )
         println("Trying to orthonormalize")
         C = orthonormalize(C, S, p)
-        C = check_ortho(C, S, p)
+        CTSC = C' * S * C
+        ortho_deviation = abs.(CTSC - I)
+        if !all(isfinite, ortho_deviation) || maximum(ortho_deviation) > 10^-6
+            throw(ArgumentError("Orthonormalization did not produce orthonormal orbitals"))
+        end
     else
         println("No violations of the orthonormality")
     end
@@ -467,32 +471,78 @@ end
 
 function orthonormalize(C, S, p)
 
-    evals, evecs = eigen(S)
-    for i = 1:size(evals)[1]
-        if (evals[i] < 0.0)
-            evals[i] = 0.0
-        else
-            evals[i] = 1 / sqrt(evals[i])
+    expected_shape = (p.nbf, p.nbf)
+    if p.nbf < 1 || size(C) != expected_shape || size(S) != expected_shape
+        throw(ArgumentError("C and S must be nonempty square matrices with shape $expected_shape"))
+    end
+    if !all(isfinite, C) || !all(isfinite, S)
+        throw(ArgumentError("C and S must contain only finite values"))
+    end
+
+    nbf = p.nbf
+    evals, evecs = eigen(Symmetric(S))
+    lambda_max = Float64(evals[end])
+    if !isfinite(lambda_max) || lambda_max <= 0.0
+        throw(ArgumentError("Overlap matrix must be positive definite"))
+    end
+    cutoff = nbf * eps(Float64) * lambda_max
+    if evals[1] < -cutoff
+        throw(ArgumentError(
+            "Overlap matrix is not positive semidefinite: lambda_min=$(evals[1])"
+        ))
+    end
+    rank = count(evals .> cutoff)
+    if rank != nbf
+        throw(ArgumentError(
+            "Overlap matrix has numerical rank $rank; $nbf independent orbitals " *
+            "are required (lambda_min=$(evals[1]), lambda_max=$lambda_max, cutoff=$cutoff)"
+        ))
+    end
+
+    S_12 = evecs * Diagonal(evals .^ (-0.5))
+    max_deviation = Inf
+    for _ = 1:2
+        Cnew = S * C
+        Cnew2 = S_12' * Cnew
+        if !all(isfinite, Cnew2)
+            throw(ArgumentError("Coefficient transformation produced nonfinite values"))
+        end
+        column_scales = vec(maximum(abs.(Cnew2), dims = 1))
+        if any(column_scales .== 0.0)
+            throw(ArgumentError("Coefficient matrix is numerically rank deficient"))
+        end
+        # Positive column scaling preserves MGS directions and avoids norm underflow/overflow.
+        Cnew2 = Cnew2 ./ column_scales'
+        column_norms = [norm(Cnew2[:, i]) for i = 1:nbf]
+
+        for i = 1:nbf
+            residual_norm = norm(Cnew2[:, i])
+            tolerance = nbf * eps(Float64) * column_norms[i]
+            if !isfinite(residual_norm) || residual_norm <= tolerance
+                throw(ArgumentError(
+                    "Coefficient matrix is numerically rank deficient at orbital $i"
+                ))
+            end
+            Cnew2[:, i] ./= residual_norm
+            for j = (i+1):nbf
+                val = -dot(Cnew2[:, i], Cnew2[:, j])
+                Cnew2[:, j] .+= val .* Cnew2[:, i]
+            end
+        end
+
+        C = S_12 * Cnew2
+        ortho_deviation = abs.(C' * S * C - I)
+        if all(isfinite, ortho_deviation)
+            max_deviation = maximum(ortho_deviation)
+            if max_deviation <= 10^-6
+                return C
+            end
         end
     end
 
-    @tullio S_12[i, j] := evecs[i, j] * evals[j]
-
-    @tullio Cnew[i, j] := S[i, k] * C[k, j]
-
-    @tullio Cnew2[i, j] := S_12[k, i] * Cnew[k, j]
-
-    for i = 1:size(Cnew2)[2]
-        Cnew2[1:p.nbf, i] = Cnew2[1:p.nbf, i] / norm(Cnew2[1:p.nbf, i])
-        for j = (i+1):size(Cnew2)[1]
-            val = -sum(Cnew2[1:p.nbf, i] .* Cnew2[1:p.nbf, j])
-            Cnew2[1:p.nbf, j] = Cnew2[1:p.nbf, j] + val * Cnew2[1:p.nbf, i]
-        end
-    end
-
-    @tullio C[i, j] = S_12[i, k] * Cnew2[k, j]
-
-    return C
+    throw(ArgumentError(
+        "Orthonormalization failed after two attempts; maximum deviation is $max_deviation"
+    ))
 
 end
 
@@ -551,7 +601,7 @@ function n_to_gammas_softmax(n, p)
         gamma_pi = @view gamma[llg:p.ndoc:ulg]
 
         for j = 1:p.ncwo
-            gamma_pi[j] = log(max(n_pi[j], 1e-16)) - log(n[i])
+            gamma_pi[j] = log(max(n_pi[j], 1e-16)) - log(n[p.no1 + i])
         end
 
     end

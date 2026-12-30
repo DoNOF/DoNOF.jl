@@ -11,7 +11,7 @@ function optgeo(mol::String, bset_ref, p_ref)
     # Reference Single Point
     bset, _ = DoNOF.molecule(mol_at_cm, bset_ref.name, spherical = true)
     p = deepcopy(p_ref)
-    E, C_ref, n_ref = DoNOF.energy(bset, p)
+    E, C_ref, n_ref = DoNOF.energy(bset, p, do_dipole = false)
 
     # Optimize geometry (coords in bohr)
     coords = coords .* ANGSTROM_TO_BOHR

@@ -53,7 +53,6 @@ n, dn_dgamma = DoNOF.ocupacion_trigonometric(
     p.nbf5,
     p.ndns,
     p.ncwo,
-    p.HighSpin,
 )
 cj12, ck12 = DoNOF.PNOFi_selector(n, p)
 

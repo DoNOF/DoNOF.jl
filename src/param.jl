@@ -46,8 +46,6 @@ mutable struct Param
     nv::Int64
     gpu::Bool
     RI::Bool
-    HighSpin::Bool
-    MSpin::Int64
     occ_method::String
     orb_method::String
     nvar::Int64
@@ -153,9 +151,6 @@ function Param(bset, mul, charge)
     gpu = false
     RI = true
 
-    HighSpin = false
-    MSpin = 0
-
     occ_method = "Softmax"
     orb_method = "ADABelief"
     nvar = round(Int, nbf * (nbf - 1) / 2 - no0 * (no0 - 1) / 2)
@@ -210,8 +205,6 @@ function Param(bset, mul, charge)
         nv,
         gpu,
         RI,
-        HighSpin,
-        MSpin,
         occ_method,
         orb_method,
         nvar,

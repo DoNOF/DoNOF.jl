@@ -1,10 +1,13 @@
 function PNOFi_selector(n, p)
     if p.ipnof == 4
         cj12, ck12 =
-            CJCKD4(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin)
+            CJCKD4(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo)
     elseif p.ipnof == 5
         cj12, ck12 =
-            CJCKD5(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin)
+            CJCKD5(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo)
+    elseif p.ipnof == 6
+        cj12, ck12 =
+            CJCKD6(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo)
     elseif p.ipnof == 7
         cj12, ck12 = CJCKD7(
             n,
@@ -16,7 +19,6 @@ function PNOFi_selector(n, p)
             p.nalpha,
             p.ndns,
             p.ncwo,
-            p.MSpin,
         )
     elseif p.ipnof == 8
         cj12, ck12 = CJCKD8(
@@ -28,7 +30,6 @@ function PNOFi_selector(n, p)
             p.nalpha,
             p.ndns,
             p.ncwo,
-            p.MSpin,
             p.h_cut,
             p.ista,
         )
@@ -42,9 +43,10 @@ function PNOFi_selector(n, p)
             p.nalpha,
             p.ndns,
             p.ncwo,
-            p.MSpin,
             p.h_cut,
         )
+    else
+        throw(ArgumentError("Unsupported PNOF$(p.ipnof)"))
     end
     cj12[diagind(cj12)] .= 0
     ck12[diagind(ck12)] .= 0
@@ -59,6 +61,19 @@ function der_PNOFi_selector(n, dn_dgamma, p)
     elseif p.ipnof == 5
         Dcj12r, Dck12r =
             der_CJCKD5(n, dn_dgamma, p.no1, p.ndoc, p.nalpha, p.nv, p.nbf5, p.ndns, p.ncwo)
+    elseif p.ipnof == 6
+        Dcj12r, Dck12r = der_CJCKD6(
+            n,
+            dn_dgamma,
+            p.no1,
+            p.ndoc,
+            p.nalpha,
+            p.nbeta,
+            p.nv,
+            p.nbf5,
+            p.ndns,
+            p.ncwo,
+        )
     elseif p.ipnof == 7
         Dcj12r, Dck12r = der_CJCKD7(
             n,
@@ -84,7 +99,6 @@ function der_PNOFi_selector(n, dn_dgamma, p)
             p.nbf5,
             p.ndns,
             p.ncwo,
-            p.MSpin,
             p.nsoc,
             p.h_cut,
             p.ista,
@@ -101,10 +115,11 @@ function der_PNOFi_selector(n, dn_dgamma, p)
             p.nbf5,
             p.ndns,
             p.ncwo,
-            p.MSpin,
             p.nsoc,
             p.h_cut,
         )
+    else
+        throw(ArgumentError("Unsupported PNOF$(p.ipnof)"))
     end
     for i = 1:p.nv
         for j = 1:p.nbf5
@@ -116,7 +131,159 @@ function der_PNOFi_selector(n, dn_dgamma, p)
     return Dcj12r, Dck12r
 end
 
-function CJCKD4(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin)
+function _outer_derivative(a, b, da, db)
+    """Derivative of outer(a, b), with the variable axis last."""
+    out = zeros(length(a), length(b), size(da, 2))
+    for k = 1:size(da, 2)
+        for j = 1:length(b)
+            for i = 1:length(a)
+                out[i, j, k] = da[i, k] * b[j] + a[i] * db[j, k]
+            end
+        end
+    end
+    return out
+end
+
+function _pnof6_coefficients(n, nbeta, nalpha, dn_dgamma = nothing)
+    """PNOF6 alpha-beta coefficients and the conditional DoNOFsw AACOMP step."""
+    strong = 1:nbeta
+    weak = (nbeta+1):length(n)
+    if any(x -> !isfinite(x) || x < -1e-12 || x > 1 + 1e-12, n)
+        throw(ArgumentError("PNOF6 requires finite occupations in [0, 1]"))
+    end
+    if any(n[strong] .< 0.5 - 1e-12) || any(n[weak] .> 0.5 + 1e-12)
+        throw(ArgumentError("PNOF6 requires strong occupations >= 0.5 and weak occupations <= 0.5"))
+    end
+
+    h = 1 .- n
+    S = sum(h[strong])
+    exp_S = exp(-S)
+
+    G = zeros(length(n))
+    G[strong] = h[strong] .* exp_S
+    G[weak] = n[weak] .* exp_S
+    sum_G = sum(G[weak])
+    Phi = n .* h .+ G .* (G .- sum_G)
+    sum_Phi_raw = sum(Phi[weak])
+    sum_Phi = sum_Phi_raw == 0.0 ? 1e-6 : sum_Phi_raw
+
+    Delta = zeros(length(n), length(n))
+    Delta[strong, strong] = G[strong] * G[strong]'
+    Delta[weak, weak] = G[weak] * G[weak]'
+    phi_outer = Phi[strong] * Phi[weak]'
+    phi_cross = phi_outer ./ sum_Phi
+    Delta[strong, weak] = phi_cross
+    Delta[weak, strong] = phi_cross'
+
+    cj12 = n * n' .- Delta
+    F1 = n * h' .+ Delta
+    F2 = h * n' .+ Delta
+    root_G = sqrt.(max.(G, 0.0))
+    ck12 = zeros(length(n), length(n))
+    ck12[strong, strong] = root_G[strong] * root_G[strong]'
+    ck12[weak, weak] = -(root_G[weak] * root_G[weak]')
+    cross_ck = sqrt.(F1[strong, weak] .* F2[strong, weak])
+    ck12[strong, weak] = cross_ck
+    ck12[weak, strong] = cross_ck'
+
+    two_electrons = nbeta == 1 && nalpha == 1
+    if isnothing(dn_dgamma)
+        if !two_electrons
+            ck12 .+= cj12
+            cj12 .*= 2.0
+        end
+        return cj12, ck12
+    end
+
+    dh_dgamma = -dn_dgamma
+    nv = size(dn_dgamma, 2)
+    D_S = vec(sum(dh_dgamma[strong, :], dims = 1))
+    D_exp_S = -exp_S .* D_S
+    D_G = zeros(length(n), nv)
+    D_G[strong, :] = dh_dgamma[strong, :] .* exp_S .+ h[strong] .* D_exp_S'
+    D_G[weak, :] = dn_dgamma[weak, :] .* exp_S .+ n[weak] .* D_exp_S'
+    D_sum_G = vec(sum(D_G[weak, :], dims = 1))
+    D_Phi =
+        (1 .- 2 .* n) .* dn_dgamma .+
+        D_G .* (G .- sum_G) .+
+        G .* (D_G .- D_sum_G')
+    D_sum_Phi = vec(sum(D_Phi[weak, :], dims = 1))
+    if sum_Phi_raw == 0.0
+        D_sum_Phi .= 0.0
+    end
+
+    D_Delta = zeros(length(n), length(n), nv)
+    D_Delta[strong, strong, :] = _outer_derivative(
+        G[strong], G[strong], D_G[strong, :], D_G[strong, :]
+    )
+    D_Delta[weak, weak, :] = _outer_derivative(
+        G[weak], G[weak], D_G[weak, :], D_G[weak, :]
+    )
+    D_cross = _outer_derivative(
+        Phi[strong], Phi[weak], D_Phi[strong, :], D_Phi[weak, :]
+    ) ./ sum_Phi
+    D_cross .-=
+        reshape(phi_outer, length(strong), length(weak), 1) .*
+        reshape(D_sum_Phi, 1, 1, nv) ./ sum_Phi^2
+    D_Delta[strong, weak, :] = D_cross
+    D_Delta[weak, strong, :] = permutedims(D_cross, (2, 1, 3))
+    Dcj12 = _outer_derivative(n, n, dn_dgamma, dn_dgamma) .- D_Delta
+
+    D_F1 = _outer_derivative(n, h, dn_dgamma, dh_dgamma) .+ D_Delta
+    D_F2 = _outer_derivative(h, n, dh_dgamma, dn_dgamma) .+ D_Delta
+    droot_G = zeros(length(n), nv)
+    for k = 1:nv
+        for i = 1:length(n)
+            if root_G[i] > 0.0
+                droot_G[i, k] = D_G[i, k] / (2 * root_G[i])
+            end
+        end
+    end
+
+    Dck12 = zeros(length(n), length(n), nv)
+    Dck12[strong, strong, :] = _outer_derivative(
+        root_G[strong], root_G[strong], droot_G[strong, :], droot_G[strong, :]
+    )
+    Dck12[weak, weak, :] = -_outer_derivative(
+        root_G[weak], root_G[weak], droot_G[weak, :], droot_G[weak, :]
+    )
+
+    f1 = F1[strong, weak]
+    f2 = F2[strong, weak]
+    D_F1_cross = D_F1[strong, weak, :]
+    D_F2_cross = D_F2[strong, weak, :]
+    D_cross = zeros(length(strong), length(weak), nv)
+    for k = 1:nv
+        for j = 1:length(weak)
+            for i = 1:length(strong)
+                D_f1 = abs(f1[i, j]) > 0.0 ? D_F1_cross[i, j, k] / f1[i, j] : 0.0
+                D_f2 = abs(f2[i, j]) > 0.0 ? D_F2_cross[i, j, k] / f2[i, j] : 0.0
+                D_cross[i, j, k] = 0.5 * cross_ck[i, j] * (D_f1 + D_f2)
+            end
+        end
+    end
+    Dck12[strong, weak, :] = D_cross
+    Dck12[weak, strong, :] = permutedims(D_cross, (2, 1, 3))
+
+    if !two_electrons
+        ck12 .+= cj12
+        cj12 .*= 2.0
+        Dck12 .+= Dcj12
+        Dcj12 .*= 2.0
+    end
+    return cj12, ck12, Dcj12, Dck12
+end
+
+function CJCKD6(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo)
+    return _pnof6_coefficients(n, nbeta, nalpha)
+end
+
+function der_CJCKD6(n, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo)
+    _, _, Dcj12, Dck12 = _pnof6_coefficients(n, nbeta, nalpha, dn_dgamma)
+    return 0.5 .* Dcj12, 0.5 .* Dck12
+end
+
+function CJCKD4(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo)
     """PNOF4 coefficients C^J and C^K that multiply J and K integrals
 
     E = 2sum_p n_pH_p + sum_{pq}' C^J_{pq}J_{qp} - sum_{pq}' C^K_{pq}K_{qp}
@@ -271,7 +438,7 @@ function der_CJCKD4(n, dn_dgamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
     return Dcj12r, Dck12r
 end
 
-function CJCKD5(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin)
+function CJCKD5(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo)
 
     # Interpair Electron correlation #
 
@@ -280,7 +447,7 @@ function CJCKD5(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin)
 
     # Intrapair Electron Correlation #
 
-    if MSpin == 0 && nsoc > 1
+    if nsoc > 1
         n_beta_alpha = view(n, (nbeta+1):nalpha)
         ck12_beta_alpha = view(ck12, (nbeta+1):nalpha, (nbeta+1):nalpha)
         @tullio ck12_beta_alpha[i, j] = 2 * n_beta_alpha[i] * n_beta_alpha[j]
@@ -363,7 +530,6 @@ function CJCKD7(
     nalpha::Int64,
     ndns::Int64,
     ncwo::Int64,
-    MSpin::Int64,
 )
 
     if ista == 0
@@ -485,7 +651,7 @@ function der_CJCKD7(
 
 end
 
-function CJCKD8(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, h_cut, ista)
+function CJCKD8(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, h_cut, ista)
 
     # ista = 0 GNOF
     # ista = 1 GNOFm (with N<F static interpair interactions)
@@ -611,7 +777,6 @@ function der_CJCKD8(
     nbf5,
     ndns,
     ncwo,
-    MSpin,
     nsoc,
     h_cut,
     ista,
@@ -792,7 +957,7 @@ function der_CJCKD8(
 
 end
 
-function CJCKD9(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, h_cut)
+function CJCKD9(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, h_cut)
 
     nbf5 = size(n)[1]
 
@@ -836,7 +1001,6 @@ function CJCKD9(n, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, h_cut)
 
     # Intrapair Electron Correlation
 
-    #if(MSpin==0 && nsoc>0)
     #    ck12[no1+1:nbeta,nbeta+1:nalpha] .+= 0.5*fi[no1+1:nbeta]*0.5
     #    ck12[nbeta+1:nalpha,no1+1:nbeta] .+= 0.5*0.5*fi[no1+1:nbeta]'
     #    ck12[nbeta+1:nalpha,nalpha+1:nbf5] .+= 0.5*fi[nalpha+1:nbf5]'
@@ -889,7 +1053,6 @@ function der_CJCKD9(
     nbf5,
     ndns,
     ncwo,
-    MSpin,
     nsoc,
     h_cut,
 )
@@ -956,7 +1119,6 @@ function der_CJCKD9(
     #@tullio Dck12r_cwo_beta[i,j,k] += fi_beta[j]*dfi_cwo[i,k]
     #@tullio Dck12r_cwo_cwo[i,j,k] += fi_cwo[j]*dfi_cwo[i,k]
 
-    #if(MSpin==0 && nsoc>0)
     #    Dck12r_beta_alpha = view(Dck12r,no1+1:nbeta,nbeta+1:nalpha,1:nv)
     #    Dck12r_cwo_alpha = view(Dck12r,nalpha+1:nbf5,nbeta+1:nalpha,1:nv)
     #    dfi_cwo = view(dfi_dgamma,nalpha+1:nbf5,1:nv)
@@ -1021,7 +1183,7 @@ function der_CJCKD9(
 
 end
 
-function ocupacion(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin, occ_method)
+function ocupacion(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, occ_method)
     if occ_method == "Trigonometric"
         n, dn_dgamma = ocupacion_trigonometric(
             gamma,
@@ -1032,19 +1194,18 @@ function ocupacion(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin, occ
             nbf5,
             ndns,
             ncwo,
-            HighSpin,
         )
     elseif occ_method == "Softmax"
         n, dn_dgamma =
-            ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin)
+            ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
     elseif occ_method == "EBI"
         n, dn_dgamma =
-            ocupacion_ebi(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin)
+            ocupacion_ebi(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
     end
     return n, dn_dgamma
 end
 
-function ocupacion_trigonometric(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin)
+function ocupacion_trigonometric(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
 
     n = zeros(nbf5)
     dni_dgammai = zeros(nbf5)
@@ -1055,11 +1216,7 @@ function ocupacion_trigonometric(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo,
     n[(no1+1):(no1+ndoc)] .= 1 / 2 * (1 .+ (cos.(gamma[1:ndoc])) .^ 2)
     dni_dgammai[(no1+1):(no1+ndoc)] .= -1 / 2 * sin.(2 * gamma[1:ndoc])
 
-    if !HighSpin
-        n[(no1+ndoc+1):(no1+ndns)] .= 0.5
-    elseif HighSpin
-        n[(no1+ndoc+1):(no1+ndns)] .= 1.0
-    end
+    n[(no1+ndoc+1):(no1+ndns)] .= 0.5
 
     dn_dgamma = zeros(nbf5, nv)
     h = 1 .- n
@@ -1119,17 +1276,13 @@ function ocupacion_trigonometric(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo,
     return n, dn_dgamma
 end
 
-function ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin)
+function ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
 
     n = Vector{Float64}(undef, nbf5)
     dn_dgamma = zeros(nbf5, nv)
 
     n[1:no1] .= 1                                              # [1,no1]
-    if !HighSpin
-        n[(no1+ndoc+1):(no1+ndns)] .= 0.5   # (no1+ndoc,no1+ndns]
-    elseif HighSpin
-        n[(no1+ndoc+1):(no1+ndns)] .= 1.0   # (no1+ndoc,no1+ndns]
-    end
+    n[(no1+ndoc+1):(no1+ndns)] .= 0.5   # (no1+ndoc,no1+ndns]
 
     exp_gamma = exp.(gamma)
 
@@ -1149,7 +1302,7 @@ function ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighS
         n_pi .= exp_gamma_pi / den
 
         dn_g_dgamma_pi = @view dn_dgamma[no1 + i, llg:ndoc:ulg]
-        dn_g_dgamma_pi .= - n[i] * n_pi
+        dn_g_dgamma_pi .= - n[no1 + i] * n_pi
 
         dn_pi_dgamma_pi = @view dn_dgamma[ll:ndoc:ul, llg:ndoc:ulg]
         dn_pi_dgamma_pi .= - n_pi * n_pi'
@@ -1162,7 +1315,7 @@ function ocupacion_softmax(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighS
     return n, dn_dgamma
 end
 
-function ocupacion_ebi(x, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin)
+function ocupacion_ebi(x, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo)
     """Transform gammas to n according to the ebi
     parameterization of the occupation numbers
 
@@ -1291,9 +1444,11 @@ function calce(n, cj12, ck12, J_MO, K_MO, H_core, p)
     @tullio E += n_nbf5[i] * (2 * H_nbf5[i] + J_MO_nbf5[i, i])
 
     #C^J JMO
+    cj12 = _offdiagonal(cj12)
     @tullio E += cj12[i, j] * J_MO[j, i]
 
     #C^K KMO
+    ck12 = _offdiagonal(ck12)
     @tullio E += -ck12[i, j] * K_MO[j, i]
 
     return E
@@ -1310,7 +1465,6 @@ function calcocce(gamma, J_MO, K_MO, H_core, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -1333,7 +1487,6 @@ function calcoccg(gamma, J_MO, K_MO, H_core, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     Dcj12r, Dck12r = der_PNOFi_selector(n, dn_dgamma, p)
@@ -1350,6 +1503,13 @@ function calcoccg(gamma, J_MO, K_MO, H_core, p)
     #grad += np.einsum('ik,i->k',dn_dgamma[p.no1:p.nbeta,:p.nv],2*H_core[p.no1:p.nbeta]+np.diagonal(J_MO)[p.no1:p.nbeta],optimize=True) # [0,Nbeta]
     @tullio grad[k] += dn_dgamma_nbf5[i, k] * 2 * H_core_nbf5[i]# + J_MO_nbf5[i,i])
     @tullio grad[k] += dn_dgamma_nbf5[i, k] * J_MO_nbf5[i, i]
+
+    if p.ipnof == 6
+        # PNOF6 derivatives are half full-matrix derivatives, including NO1 rows.
+        @tullio grad[k] += 2 * Dcj12r[i, j, k] * J_MO[j, i]
+        @tullio grad[k] += -2 * Dck12r[i, j, k] * K_MO[j, i]
+        return grad
+    end
 
     # 2 dCJ_dgamma J_MO
     Dcj12r_beta = view(Dcj12r, (p.no1+1):p.nbeta, 1:p.nbf5, 1:p.nv)
@@ -1447,7 +1607,6 @@ function calccombe(x, C, H, I, b_mnl, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -1475,7 +1634,6 @@ function calccombg(x, C, H, I, b_mnl, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)
@@ -1506,7 +1664,6 @@ function calccombeg(F, G, x, C, H, I, b_mnl, p)
         p.nbf5,
         p.ndns,
         p.ncwo,
-        p.HighSpin,
         p.occ_method,
     )
     cj12, ck12 = PNOFi_selector(n, p)

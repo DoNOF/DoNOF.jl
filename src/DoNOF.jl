@@ -22,6 +22,7 @@ include("pnof.jl")
 include("minimization.jl")
 include("guess.jl")
 include("postpnof.jl")
+include("postpnof_lazy.jl")
 include("energy.jl")
 include("output.jl")
 include("grads.jl")
@@ -47,7 +48,7 @@ p.ista = 0
 
 p.maxit = 2
 
-DoNOF.energy(bset,p)
+DoNOF.energy(bset,p,do_dipole=false)
 end
 end
 

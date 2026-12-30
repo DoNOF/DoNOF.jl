@@ -20,8 +20,8 @@ function compute_geom_gradients(bset,n,C,cj12,ck12,elag,p)
 	@tullio grad_i[k] += RDM1[m,n] * dV[m,n,k]
     end
 
-    cj12[diagind(cj12)] .= 0
-    ck12[diagind(ck12)] .= 0
+    cj12 = _offdiagonal(cj12)
+    ck12 = _offdiagonal(ck12)
 
     n_beta = @view n[1:p.nbeta]
     n_bf5 = @view n[p.nalpha+1:p.nbf5]

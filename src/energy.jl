@@ -1,5 +1,30 @@
 export energy
 
+function _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
+    if p.ipnof != 6
+        return nothing
+    end
+    if p.nsoc != 0
+        throw(ArgumentError("PNOF6 currently supports only closed-shell calculations"))
+    end
+    if !(p.occ_method in ("Softmax", "Trigonometric"))
+        throw(ArgumentError("PNOF6 requires occ_method='Softmax' or 'Trigonometric'"))
+    end
+    if do_nofmp2 || do_mbpt || do_erpa
+        throw(ArgumentError("PNOF6 does not support pair-based post-processing"))
+    end
+    if p.no1 < 0 || p.ndoc <= 0 || p.ncwo < 1 ||
+       p.no1 + p.ndoc != p.nbeta || p.nbeta + p.nsoc != p.nalpha ||
+       p.ndns != p.ndoc + p.nsoc
+        throw(ArgumentError("PNOF6 requires consistent NO1, NDOC, NSOC and NCWO subspaces"))
+    end
+    if p.nbf5 != p.no1 + p.ndns + p.ndoc * p.ncwo ||
+       p.no0 != p.nbf - p.nbf5 || p.nbf5 > p.nbf || p.nv != p.ndoc * p.ncwo
+        throw(ArgumentError("PNOF6 requires consistent NBF5, NO0 and NV dimensions"))
+    end
+    return nothing
+end
+
 function energy(
     bset,
     p;
@@ -20,8 +45,11 @@ function energy(
     do_translate_to_donofsw = false,
     do_erpa = false,
     do_gradients = false,
+    do_dipole = true,
+    do_fchk = true,
 )
 
+    _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
     t0 = time()
     println("Computing Integrals")
     flush(stdout)
@@ -181,7 +209,6 @@ function energy(
             p.nbf5,
             p.ndns,
             p.ncwo,
-            p.HighSpin,
             p.occ_method,
         )
         cj12, ck12 = PNOFi_selector(n, p)
@@ -239,17 +266,17 @@ function energy(
             @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
         end
         for i = (p.nbeta+1):p.nalpha
-            if !p.HighSpin
-                @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
-            else
-                @printf(" %3i    %9.7f  %10.8f\n", i, n[i], elag[i, i])
-            end
+            @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
         end
         for i = (p.nalpha+1):p.nbf5
             @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
         end
 
         println(" ")
+        if do_dipole
+            _, _, mu_total = compute_dipole(bset, n, C, p)
+            print_dipole(mu_total)
+        end
         println("----------------")
         println(" Final Energies ")
         println("----------------")
@@ -271,7 +298,9 @@ function energy(
 
     E_t = E_nuc + E
 
-    fchk(p.title, p, bset, "Energy", E_t, elag, n, C)
+    if do_fchk
+        fchk(p.title, p, bset, "Energy", E_t, elag, n, C)
+    end
 
     t2 = time()
     @printf("Elapsed time: %7.2f Seconds\n", t2 - t1)
@@ -338,8 +367,10 @@ function energy2(
     freeze_occ = false,
     do_translate_to_donofsw = false,
     do_erpa = false,
+    do_fchk = true,
 )
 
+    _validate_pnof6(p, do_nofmp2, do_mbpt, do_erpa)
     t0 = time()
     println("Computing Integrals")
     flush(stdout)
@@ -414,7 +445,6 @@ function energy2(
             p.nbf5,
             p.ndns,
             p.ncwo,
-            p.HighSpin,
         )
         if p.occ_method == "Softmax"
             p.nv = p.nbf5 - p.no1 - p.nsoc
@@ -487,7 +517,6 @@ function energy2(
             p.nbf5,
             p.ndns,
             p.ncwo,
-            p.HighSpin,
             p.occ_method,
         )
         cj12, ck12 = PNOFi_selector(n, p)
@@ -538,11 +567,7 @@ function energy2(
             @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
         end
         for i = (p.nbeta+1):p.nalpha
-            if !p.HighSpin
-                @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
-            else
-                @printf(" %3i    %9.7f  %10.8f\n", i, n[i], elag[i, i])
-            end
+            @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
         end
         for i = (p.nalpha+1):p.nbf5
             @printf(" %3i    %9.7f  %10.8f\n", i, 2 * n[i], elag[i, i])
@@ -566,7 +591,9 @@ function energy2(
 
     E_t = E_nuc + E
 
-    fchk(p.title, p, bset, "Energy", E_t, elag, n, C)
+    if do_fchk
+        fchk(p.title, p, bset, "Energy", E_t, elag, n, C)
+    end
 
     t2 = time()
     @printf("Elapsed time: %7.2f Seconds\n", t2 - t1)
@@ -661,7 +688,7 @@ end
 #    end
 #
 #    J_MO,K_MO,H_core = computeJKH_MO(C,H,I,b_mnl,p)
-#    n,dn_dgamma = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.HighSpin,p.occ_method)
+#    n,dn_dgamma = ocupacion(gamma,p.no1,p.ndoc,p.nalpha,p.nv,p.nbf5,p.ndns,p.ncwo,p.occ_method)
 #    cj12,ck12 = PNOFi_selector(n,p)
 #
 #    xs = collect(0.0:0.1:10.0)
