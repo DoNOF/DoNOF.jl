@@ -12,191 +12,8 @@ function _transform_full_integrals(C, I)
     return transformed
 end
 
-function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
-
-    t1 = time()
-
-    if p.RI
-        # La atenuación RI debe seleccionarse antes de canonicalizar. Para
-        # conservar la equivalencia se reconstruyen las ERIs completas.
-        @tullio I_full[m, n, s, l] := b_mnl[m, n, R] * b_mnl[s, l, R]
-        I = I_full
-        p = deepcopy(p)
-        p.RI = false
-    end
-
-    println(" MBPT")
-    println("=========")
-
-    nab = p.nvir * p.nalpha
-    last_coup = p.nalpha + p.ncwo * (p.ndoc)
-
-    @printf("Number of orbitals        (NBASIS) = %d\n", p.nbf)
-    @printf("Number of frozen pairs       (NFR) = %d\n", p.no1)
-    @printf("Number of occupied orbs.     (NOC) = %d\n", p.nalpha)
-    @printf("Number of virtual orbs.     (NVIR) = %d\n", p.nvir)
-    @printf("Size of A+B and A-B (NAB=NOCxNVIR) = %d\n", nab)
-    println("")
-    flush(stdout)
-
-
-    occ = zeros(p.nbf)
-    occ[1:p.nbf5] = n
-
-    println(" ....Building F_MO")
-    flush(stdout)
-    EHFL, F_MO = build_F_MO(C, H, I, b_mnl, p)
-
-    println(" ....Transforming ERIs mnsl->pqrt")
-    flush(stdout)
-
-    if p.RI
-        pql = _transform_ri_integrals(C, b_mnl)
-    else
-        pqrt = _transform_full_integrals(C, I)
-    end
-
-    # Eq. (17) and (18)
-    Cintra = 1 .- (1 .- abs.(1 .- 2 * occ)) .^ 2
-    Cinter = abs.(1 .- 2 * occ) .^ 2
-    Cinter[1:p.nalpha] .= 1.0
-
-    # Eq. (19) Canonicalization of NOs Step 1
-    println(" ....Attenuating F_MO")
-    flush(stdout)
-    F_MO_at = F_MO_attenuated(
-        F_MO,
-        Cintra,
-        Cinter,
-        p.no1,
-        p.nalpha,
-        p.ndoc,
-        p.nsoc,
-        p.ndns,
-        p.ncwo,
-        p.nbf5,
-        p.nbf,
-    )
-
-    # Eq. (20)
-    println(" ....Attenuating pqrt")
-    flush(stdout)
-    if p.RI
-        pql_at_intra, pql_at_inter = ERIS_RI_attenuated(
-            pql,
-            Cintra,
-            Cinter,
-            p.no1,
-            p.ndoc,
-            p.nsoc,
-            p.ndns,
-            p.ncwo,
-            p.nbf5,
-            p.nbf,
-            p.nbfaux,
-        )
-    else
-        pqrt_at = ERIS_attenuated(
-            pqrt,
-            Cintra,
-            Cinter,
-            p.no1,
-            p.ndoc,
-            p.nsoc,
-            p.ndns,
-            p.ncwo,
-            p.nbf5,
-            p.nbf,
-        )
-    end
-
-    # Canonicalization of NOs Step 2 and 3
-    eig, C_can = _canonicalize_fock(F_MO_at, p.nalpha)
-
-    if (p.RI)
-        pql = _transform_ri_integrals(C_can, pql)
-        pql_at_intra = _transform_ri_integrals(C_can, pql_at_intra)
-        pql_at_inter = _transform_ri_integrals(C_can, pql_at_inter)
-    else
-        pqrt = _transform_full_integrals(C_can, pqrt)
-        pqrt_at = _transform_full_integrals(C_can, pqrt_at)
-    end
-
-    println("List of qp-orbital energies (a.u.) and occ numbers used")
-    println()
-    flush(stdout)
-    mu = (eig[p.nalpha] + eig[p.nalpha+1]) / 2
-    eig = eig .- mu
-    for i = 1:p.nbf
-        @printf(" %8.6f %5.3f\n", eig[i], occ[i])
-    end
-    @printf("Chemical potential used for qp-orbital energies: %6.4f\n", mu)
-    println("")
-    flush(stdout)
-
-    ECndHF, ECndl = ECorrNonDyn(n, C, H, I, b_mnl, p)
-
-    ESD = EHFL + E_nuc + ECndHF
-    ESDc = ESD + ECndl
-    EPNOF = E_elec + E_nuc
-
-    @printf(" E(SD)                = %f\n", ESD)
-    @printf(" E(SD+ND)             = %f\n", ESDc)
-    @printf(" E(PNOFi)             = %f\n", EPNOF)
-    @printf("\n")
-    @printf(" Ec(ND)               = %f\n", ECndl)
-    flush(stdout)
-    #    print(" Ec(RPA-FURCHE)       = {: f}".format(EcRPA))
-    #    print(" Ec(RPA)              = {: f}".format(iEcRPA))
-    #    print(" Ec(AC-SOSEX)         = {: f}".format(iEcSOSEX))
-    #    print(" Ec(RPA+AC-SOSEX)     = {: f}".format(iEcRPASOS))
-    #    print(" Ec(GW@GM)            = {: f}".format	(EcGoWo))
-    #    print(" Ec(SOSEX@GM)         = {: f}".format(EcGMSOS))
-    #    print(" Ec(GW@GM+SOSEX@GM)   = {: f}".format(EcGoWoSOS))
-    #
-    if p.RI
-        EcMP2 = mp2_RI_eq(
-            eig,
-            pql,
-            pql_at_intra,
-            pql_at_inter,
-            p.no1,
-            p.ndoc,
-            p.nsoc,
-            p.ndns,
-            p.ncwo,
-            p.nbf5,
-            p.nbeta,
-            p.nalpha,
-            p.nbf,
-            p.nbfaux,
-        )
-    else
-        EcMP2 = mp2_eq(eig, pqrt, pqrt_at, p.nbeta, p.nalpha, p.nbf)
-    end
-
-    @printf(" Ec(MP2)              = %f\n", EcMP2)
-    #    print(" Ec(CCSD)             = {: f}".format(EcCCSD))
-    #    print("")
-    #    print(" E(RPA-FURCHE)       = {: f}".format(ESD + EcRPA))
-    #    print(" E(RPA)              = {: f}".format(ESD + iEcRPA))
-    #    print(" E(RPA+AC-SOSEX)     = {: f}".format(ESD + iEcRPASOS))
-    #    print(" E(GW@GM)            = {: f}".format(ESD + EcGoWo))
-    #    print(" E(SOSEX@GM)         = {: f}".format(ESD + EcGMSOS))
-    #    print(" E(GW@GM+SOSEX@GM)   = {: f}".format(ESD + EcGoWoSOS))
-    @printf(" E(MP2)               = %f\n", ESD + EcMP2)
-    #    print(" E(CCSD)             = {: f}".format(ESD + EcCCSD))
-    #    print("")
-    #    print(" E(NOF-c-RPA-FURCHE)       = {: f}".format(ESDc + EcRPA))
-    #    print(" E(NOF-c-RPA)              = {: f}".format(ESDc + iEcRPA))
-    #    print(" E(NOF-c-RPA+AC+SOSEX)     = {: f}".format(ESDc + iEcRPASOS))
-    #    print(" E(NOF-c-GW@GM)            = {: f}".format(ESDc + EcGoWo))
-    #    print(" E(NOF-c-SOSEX@GM)         = {: f}".format(ESDc + EcGMSOS))
-    #    print(" E(NOF-c-GW@GM+SOSEX@GM)   = {: f}".format(ESDc + EcGoWoSOS))
-    @printf(" E(NOF-c-MP2)         = %f\n", ESDc + EcMP2)
-    #    print(" E(NOF-c-CCSD)             = {: f}".format(ESDc + EcCCSD))
-
-
+function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p, Dipole=nothing)
+    return _mbpt_full_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p, Dipole)
 end
 
 function build_F_MO(C, H, I, b_mnl, p)
@@ -362,78 +179,24 @@ function ERIS_RI_attenuated(
 end
 
 function mp2_eq(eig, pqrt, pqrt_at, nbeta, nalpha, nbf)
-
-    EcMP2 = 0
-    for a = (nalpha+1):nbf
-        for b = (nalpha+1):nbf
-            for i = 1:nbeta
-                for j = 1:nbeta
-                    EcMP2 +=
-                        pqrt[i, a, j, b] * (2 * pqrt_at[i, a, j, b] - pqrt_at[i, b, j, a]) /
-                        (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
-                end
-                for j = (nbeta+1):nalpha
-                    EcMP2 +=
-                        pqrt[i, a, j, b] *
-                        (pqrt_at[i, a, j, b] - 0.5 * pqrt_at[i, b, j, a]) /
-                        (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
-                end
-            end
-            for i = (nbeta+1):nalpha
-                for j = 1:nbeta
-                    EcMP2 +=
-                        pqrt[i, a, j, b] *
-                        (pqrt_at[i, a, j, b] - 0.5 * pqrt_at[i, b, j, a]) /
-                        (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
-                end
-                for j = (nbeta+1):nalpha
-                    if j != i
-                        EcMP2 +=
-                            0.5 *
-                            pqrt[i, a, j, b] *
-                            (pqrt_at[i, a, j, b] - 0.5 * pqrt_at[i, b, j, a]) /
-                            (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
-                    end
-                end
-            end
+    EcMP2 = 0.0
+    for a = (nalpha+1):nbf, b = (nalpha+1):nbf, i = 1:nalpha, j = 1:nalpha
+        if i > nbeta && j > nbeta
+            i == j && continue
+            weight = 0.25
+        elseif i > nbeta || j > nbeta
+            weight = 0.5
+        else
+            weight = 1.0
         end
+        denominator = eig[i] + eig[j] - eig[a] - eig[b]
+        if abs(denominator) < 1e-12
+            throw(ArgumentError("Zero denominator in the MP2 energy expression"))
+        end
+        EcMP2 += weight * pqrt[i, a, j, b] *
+            (2 * pqrt_at[i, a, j, b] - pqrt_at[i, b, j, a]) / denominator
     end
-
     return EcMP2
-end
-
-function build_I_at(
-    subspaces,
-    i,
-    j,
-    ial_at_intra,
-    jbl_at_intra,
-    ial_at_inter,
-    jbl_at_inter,
-    nalpha,
-    nbf,
-    nbfaux,
-)
-    I_at = zeros(nbf - nalpha, nbf - nalpha)
-    Threads.@threads for a = (nalpha+1):nbf
-        for b = (nalpha+1):nbf
-            if (
-                subspaces[i] == subspaces[a] &&
-                subspaces[i] == subspaces[b] &&
-                subspaces[i] == subspaces[j] &&
-                subspaces[i] != -1
-            )
-                ial_tmp = view(ial_at_intra, a, 1:nbfaux)
-                jbl_tmp = view(jbl_at_intra, b, 1:nbfaux)
-            else
-                ial_tmp = view(ial_at_inter, a, 1:nbfaux)
-                jbl_tmp = view(jbl_at_inter, b, 1:nbfaux)
-            end
-            @tullio tmp := ial_tmp[l] * jbl_tmp[l]
-            I_at[a-nalpha, b-nalpha] = tmp
-        end
-    end
-    return I_at
 end
 
 function mp2_RI_eq(
@@ -452,121 +215,41 @@ function mp2_RI_eq(
     nbf,
     nbfaux,
 )
-
     subspaces = _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
-
-    EcMP2 = 0
-    for i = 1:nbeta
-        ial = view(pql, i, (nalpha+1):nbf, 1:nbfaux)
-        ial_at_intra = view(pql_at_intra, i, 1:nbf, 1:nbfaux)
-        ial_at_inter = view(pql_at_inter, i, 1:nbf, 1:nbfaux)
-        ei = eig[i]
-        for j = 1:nbeta
-            jbl = view(pql, j, (nalpha+1):nbf, 1:nbfaux)
-            jbl_at_intra = view(pql_at_intra, j, 1:nbf, 1:nbfaux)
-            jbl_at_inter = view(pql_at_inter, j, 1:nbf, 1:nbfaux)
-            ej = eig[j]
-
-            @tullio I[a, b] := ial[a, l] * jbl[b, l]
-            e = view(eig, (nalpha+1):nbf)
-            I_at = build_I_at(
-                subspaces,
-                i,
-                j,
-                ial_at_intra,
-                jbl_at_intra,
-                ial_at_inter,
-                jbl_at_inter,
-                nalpha,
-                nbf,
-                nbfaux,
-            )
-            @tullio EcMP2 +=
-                I[a, b] * (2 * I_at[a, b] - I_at[b, a]) / (ei + ej - e[a] - e[b])
-            #            EcMP2 += pqrt[i,a,j,b]*(2*pqrt_at[i,a,j,b]-pqrt_at[i,b,j,a])/(eig[i]+eig[j]-eig[a]-eig[b]+1e-10)
+    EcMP2 = 0.0
+    for i = 1:nalpha, j = 1:nalpha, a = (nalpha+1):nbf, b = (nalpha+1):nbf
+        if i > nbeta && j > nbeta
+            i == j && continue
+            weight = 0.25
+        elseif i > nbeta || j > nbeta
+            weight = 0.5
+        else
+            weight = 1.0
         end
-        for j = (nbeta+1):nalpha
-            jbl = view(pql, j, (nalpha+1):nbf, 1:nbfaux)
-            jbl_at_intra = view(pql_at_intra, j, 1:nbf, 1:nbfaux)
-            jbl_at_inter = view(pql_at_inter, j, 1:nbf, 1:nbfaux)
-            ej = eig[j]
-
-            @tullio I[a, b] := ial[a, l] * jbl[b, l]
-            e = eig[(nalpha+1):nbf]
-            I_at = build_I_at(
-                subspaces,
-                i,
-                j,
-                ial_at_intra,
-                jbl_at_intra,
-                ial_at_inter,
-                jbl_at_inter,
-                nalpha,
-                nbf,
-                nbfaux,
-            )
-            @tullio EcMP2 +=
-                I[a, b] * (I_at[a, b] - 0.5 * I_at[b, a]) / (ei + ej - e[a] - e[b])
-            #            EcMP2 += pqrt[i,a,j,b]*(pqrt_at[i,a,j,b]-0.5*pqrt_at[i,b,j,a])/(eig[i]+eig[j]-eig[a]-eig[b]+1e-10)
+        denominator = eig[i] + eig[j] - eig[a] - eig[b]
+        if abs(denominator) < 1e-12
+            throw(ArgumentError("Zero denominator in the MP2 energy expression"))
         end
-    end
-    for i = (nbeta+1):nalpha
-        ial = view(pql, i, (nalpha+1):nbf, 1:nbfaux)
-        ial_at_intra = view(pql_at_intra, i, 1:nbf, 1:nbfaux)
-        ial_at_inter = view(pql_at_inter, i, 1:nbf, 1:nbfaux)
-        ei = eig[i]
-        for j = 1:nbeta
-            jbl = view(pql, j, (nalpha+1):nbf, 1:nbfaux)
-            jbl_at_intra = view(pql_at_intra, j, 1:nbf, 1:nbfaux)
-            jbl_at_inter = view(pql_at_inter, j, 1:nbf, 1:nbfaux)
-            ej = eig[j]
 
-            @tullio I[a, b] := ial[a, l] * jbl[b, l]
-            e = eig[(nalpha+1):nbf]
-            I_at = build_I_at(
-                subspaces,
-                i,
-                j,
-                ial_at_intra,
-                jbl_at_intra,
-                ial_at_inter,
-                jbl_at_inter,
-                nalpha,
-                nbf,
-                nbfaux,
-            )
-            @tullio EcMP2 +=
-                I[a, b] * (I_at[a, b] - 0.5 * I_at[b, a]) / (ei + ej - e[a] - e[b])
-            #            EcMP2 += pqrt[i,a,j,b]*(pqrt_at[i,a,j,b]-0.5*pqrt_at[i,b,j,a])/(eig[i]+eig[j]-eig[a]-eig[b]+1e-10)
-        end
-        for j = (nbeta+1):nalpha
-            jbl = view(pql, j, (nalpha+1):nbf, 1:nbfaux)
-            jbl_at_intra = view(pql_at_intra, j, 1:nbf, 1:nbfaux)
-            jbl_at_inter = view(pql_at_inter, j, 1:nbf, 1:nbfaux)
-            ej = eig[j]
-
-            @tullio I[a, b] := ial[a, l] * jbl[b, l]
-            e = eig[(nalpha+1):nbf]
-            I_at = build_I_at(
-                subspaces,
-                i,
-                j,
-                ial_at_intra,
-                jbl_at_intra,
-                ial_at_inter,
-                jbl_at_inter,
-                nalpha,
-                nbf,
-                nbfaux,
-            )
-            if j != i
-                @tullio EcMP2 +=
-                    0.5 * I[a, b] * (I_at[a, b] - 0.5 * I_at[b, a]) / (ei + ej - e[a] - e[b])
+        intra = (
+            subspaces[i] == subspaces[a] && subspaces[i] == subspaces[b] &&
+            subspaces[i] == subspaces[j] && subspaces[i] != -1
+        )
+        full = 0.0
+        direct_at = 0.0
+        exchange_at = 0.0
+        for R = 1:nbfaux
+            full += pql[i, a, R] * pql[j, b, R]
+            if intra
+                direct_at += pql_at_intra[i, a, R] * pql_at_intra[j, b, R]
+                exchange_at += pql_at_intra[i, b, R] * pql_at_intra[j, a, R]
+            else
+                direct_at += pql_at_inter[i, a, R] * pql_at_inter[j, b, R]
+                exchange_at += pql_at_inter[i, b, R] * pql_at_inter[j, a, R]
             end
-            #            EcMP2 += 0.5*pqrt[i,a,j,b]*(pqrt_at[i,a,j,b]-0.5*pqrt_at[i,b,j,a])/(eig[i]+eig[j]-eig[a]-eig[b]+1e-10)
         end
+        EcMP2 += weight * full * (2 * direct_at - exchange_at) / denominator
     end
-
     return EcMP2
 end
 
@@ -609,3 +292,6 @@ function ECorrNonDyn(n, C, H, I, b_mnl, p)
 
     return ECndHF, ECndl
 end
+
+include("ccsd.jl")
+include("mbpt_full.jl")

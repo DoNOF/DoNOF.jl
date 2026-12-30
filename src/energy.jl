@@ -395,7 +395,8 @@ function energy(
     end
 
     if (do_mbpt)
-        mbpt(n, C, H, I, b_mnl, E_nuc, E, p)
+        Dipole = compute_dipole_integrals(bset, p)
+        mbpt(n, C, H, I, b_mnl, E_nuc, E, p, Dipole)
     end
 
     if (do_erpa)

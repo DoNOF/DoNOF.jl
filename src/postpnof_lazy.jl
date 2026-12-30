@@ -47,10 +47,10 @@ function ext_koopmans(p, elag, n)
     end
 end
 
-function mbpt(n, C, H, I, b_mnl, E_nuc, E_elec, p)
+function mbpt(n, C, H, I, b_mnl, E_nuc, E_elec, p, Dipole=nothing)
     _load_postpnof("mbpt.jl", _MBPT_LOADED)
     return Base.invokelatest() do
-        _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
+        _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p, Dipole)
     end
 end
 

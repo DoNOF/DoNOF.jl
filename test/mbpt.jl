@@ -154,3 +154,46 @@ end
     @test ECndHF ≈ 0.0 atol=1e-12
     @test ECndl ≈ expected atol=1e-12
 end
+
+@testset "NOF-MBPT RPA matrices admit a Hermitian Cholesky factorization" begin
+    eig = [-2.0, -1.0, 1.0, 2.0]
+    _, _, ApB = DoNOF._build_AmB_ApB(eig, zeros(4, 4, 4, 4), 2, 4)
+    @test ApB ≈ ApB' atol=1e-14
+    L = cholesky(Symmetric((ApB + ApB') / 2)).L
+    @test size(L) == (4, 4)
+    @test all(isfinite, L)
+end
+
+@testset "NOF-MBPT restricted CCSD preserves the ERI permutation" begin
+    raw = zeros(2, 2, 2, 2)
+    for p = 1:2, q = 1:2, r = 1:2, s = 1:2
+        raw[p, q, r, s] = 0.002 * (p + 2 * (q - 1) + 4 * (r - 1) + 8 * (s - 1))
+    end
+    eri = zeros(2, 2, 2, 2)
+    for permutation in (
+        (1, 2, 3, 4), (2, 1, 4, 3), (3, 4, 1, 2), (4, 3, 2, 1),
+        (1, 2, 4, 3), (2, 1, 3, 4), (3, 4, 2, 1), (4, 3, 1, 2),
+    )
+        eri .+= permutedims(raw, permutation)
+    end
+    eri ./= 8
+    eri_at = 0.5 .* eri
+    energy = redirect_stdout(devnull) do
+        DoNOF._ccsd_eq_nof_jl([-1.2, 0.7], eri, eri_at, 1, 1, 2)
+    end
+    @test energy ≈ -3.802671537781958e-5 atol=2e-12
+
+    direct = redirect_stdout(devnull) do
+        DoNOF.ccsd_eq(
+            [-1.2, 0.7], permutedims(eri, (3, 2, 1, 4)),
+            permutedims(eri_at, (3, 2, 1, 4)), 1, 1, 2,
+        )
+    end
+    @test energy ≈ direct atol=1e-14
+end
+
+@testset "NOF-MBPT rejects zero MP2 denominators" begin
+    @test_throws ArgumentError DoNOF.mp2_eq(
+        zeros(4), zeros(4, 4, 4, 4), zeros(4, 4, 4, 4), 1, 2, 4
+    )
+end
