@@ -1788,11 +1788,9 @@ function calcoccg(gamma, J_MO, K_MO, H_core, p)
     else
         diagonal_gradient = 2 .* H_core .+ diagonal_J
     end
-    for k = 1:p.nv
-        grad[k] = dot(dn_dgamma[:, k], diagonal_gradient)
-        grad[k] += 2 * sum(Dcj12r[:, :, k] .* J_MO')
-        grad[k] -= 2 * sum(Dck12r[:, :, k] .* K_MO')
-    end
+    @tullio grad[k] += dn_dgamma[i, k] * diagonal_gradient[i]
+    @tullio grad[k] += 2 * Dcj12r[i, j, k] * J_MO[j, i]
+    @tullio grad[k] += -2 * Dck12r[i, j, k] * K_MO[j, i]
     return grad
 end
 

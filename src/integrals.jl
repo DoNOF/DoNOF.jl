@@ -210,7 +210,7 @@ function computeJKj(C, I::Array{Float64,4}, p)
     Cnbf5 = view(C, :, 1:nbf5)
 
     @tullio D[i, m, n] := Cnbf5[m, i] * Cnbf5[n, i]
-    @tullio J[i, m, n] := D[i, s, l] * I[m, n, s, l]
+    @tensor J[i, m, n] := D[i, s, l] * I[m, n, s, l]
     @tullio K[i, m, s] := D[i, n, l] * I[m, n, s, l]
 
     return J, K
@@ -297,8 +297,8 @@ function JKH_MO(
     @tullio grad=false D[i, m, n] := Cnbf5[m, i] * Cnbf5[n, i]
 
     #QJMATm
-    @tullio grad=false J[j, m, n] := D[j, s, l] * I[m, n, s, l]
-    @tullio grad=false J_MO[i, j] := D[i, m, n] * J[j, m, n]
+    @tensor J[j, m, n] := D[j, s, l] * I[m, n, s, l]
+    @tensor J_MO[i, j] := D[i, m, n] * J[j, m, n]
 
     #QKMATm
     @tullio grad=false K[j, m, s] := D[j, n, l] * I[m, n, s, l]
@@ -378,12 +378,12 @@ function compute_eris_full(I_AO::Array{Float64,4}, C, nbf5)
 
     C_nbf5 = @view C[1:end, 1:nbf5]
 
-    @tullio Iinsl[i, n, s, l] := I_AO[m, n, s, l] * C_nbf5[m, i]
+    @tensor Iinsl[i, n, s, l] := I_AO[m, n, s, l] * C_nbf5[m, i]
     @tullio Iijsl[i, j, s, l] := Iinsl[i, n, s, l] * C_nbf5[n, j]
     Iinsl = nothing
     @tullio Iijkl[i, j, k, l] := Iijsl[i, j, s, l] * C_nbf5[s, k]
     Iijsl = nothing
-    @tullio I_MO[i, j, k, r] := Iijkl[i, j, k, l] * C_nbf5[l, r]
+    @tensor I_MO[i, j, k, r] := Iijkl[i, j, k, l] * C_nbf5[l, r]
     Iijkl = nothing
     #if(pp.gpu):
     #    I = I.get()
@@ -395,10 +395,10 @@ function compute_eris_full(b_mnl::Array{Float64,3}, C, nbf5)
 
     C_nbf5 = @view C[1:end, 1:nbf5]
 
-    @tullio b_pnl[p, n, l] := C_nbf5[m, p] * b_mnl[m, n, l]
+    @tensor b_pnl[p, n, l] := C_nbf5[m, p] * b_mnl[m, n, l]
     @tullio b_pql[p, q, l] := C_nbf5[n, q] * b_pnl[p, n, l]
     b_pnl = nothing
-    @tullio I_MO[p, q, s, l] := b_pql[p, q, R] * b_pql[s, l, R]
+    @tensor I_MO[p, q, s, l] := b_pql[p, q, R] * b_pql[s, l, R]
     b_pql = nothing
 
     return I_MO

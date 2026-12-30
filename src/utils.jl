@@ -1,4 +1,7 @@
 function _offdiagonal(a)
+    if all(i -> iszero(a[i, i]), axes(a, 1))
+        return a
+    end
     b = copy(a)
     b[diagind(b)] .= 0.0
     return b
@@ -52,6 +55,8 @@ function compute_Lagrange2(
     if nbeta > 0
         @tullio grad=false grad_nbeta[a, b] +=
             n_beta[b] * b_nbf_beta[a, b, k] * b_nbeta_beta[b, b, k]
+    end
+    if nalpha < nbf5
         @tullio grad=false grad_nalpha[a, b] +=
             n_alpha[b] * b_nbf_alpha[a, b, k] * b_nalpha_alpha[b, b, k]
     end
@@ -91,8 +96,8 @@ function compute_Lagrange2(
     @tullio H_mat[i, j] := C[m, i] * tmp[m, j]
     @tullio tmp[m, q, s, l] := Cnbf5[nn, q] * I[m, nn, s, l]
     @tullio tmp2[m, q, r, l] := Cnbf5[s, r] * tmp[m, q, s, l]
-    @tullio tmp[m, q, r, t] := Cnbf5[l, t] * tmp2[m, q, r, l]
-    @tullio I_MO[p, q, r, t] := C[m, p] * tmp[m, q, r, t]
+    @tensor tmp[m, q, r, t] := Cnbf5[l, t] * tmp2[m, q, r, l]
+    @tensor I_MO[p, q, r, t] := C[m, p] * tmp[m, q, r, t]
 
 
     elag = zeros(nbf, nbf)
@@ -114,6 +119,8 @@ function compute_Lagrange2(
     # dJ_pp/dy_ab
     if nbeta > 0
         @tullio grad_nbeta[a, b] += n_beta[b] * I_nb_nb_nb[a, b, b, b]
+    end
+    if nalpha < nbf5
         @tullio grad_nalpha[a, b] += n_alpha[b] * I_na_na_na[a, b, b, b]
     end
 
