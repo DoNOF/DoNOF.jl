@@ -1,3 +1,49 @@
+@inline function _nofmp2_indices(i, j, k, l, ndns, nvir)
+    ndns2 = ndns * ndns
+    ijkl = i + (j - 1) * ndns + (k - 1) * ndns2 + (l - 1) * ndns2 * nvir
+    ijlk = i + (j - 1) * ndns + (l - 1) * ndns2 + (k - 1) * ndns2 * nvir
+    return ijkl, ijlk
+end
+
+function _nofmp2_ecd(iajb, Tijab, p)
+    ndoc = p.ndoc
+    ndns = p.ndns
+    nvir = p.nvir
+    ECd = 0.0
+
+    for k = 1:nvir
+        for l = 1:nvir
+            for i = 1:ndoc
+                for j = 1:ndoc
+                    ijkl, ijlk = _nofmp2_indices(i, j, k, l, ndns, nvir)
+                    Xijkl = iajb[j, k, i, l]
+                    ECd = ECd + Xijkl * (2 * Tijab[ijkl] - Tijab[ijlk])
+                end
+                for j = (ndoc+1):ndns
+                    ijkl, ijlk = _nofmp2_indices(i, j, k, l, ndns, nvir)
+                    Xijkl = iajb[j, k, i, l]
+                    ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk])
+                end
+            end
+            for i = (ndoc+1):ndns
+                for j = 1:ndoc
+                    ijkl, ijlk = _nofmp2_indices(i, j, k, l, ndns, nvir)
+                    Xijkl = iajb[j, k, i, l]
+                    ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk])
+                end
+                for j = (ndoc+1):ndns
+                    ijkl, ijlk = _nofmp2_indices(i, j, k, l, ndns, nvir)
+                    Xijkl = iajb[j, k, i, l]
+                    if j != i
+                        ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk]) / 2
+                    end
+                end
+            end
+        end
+    end
+    return ECd
+end
+
 function _nofmp2_impl(n, C, H, I, b_mnl, E_nuc, p, nofmp2strategy, tol)
 
     println(" NOF-MP2")
@@ -36,74 +82,7 @@ function _nofmp2_impl(n, C, H, I, b_mnl, E_nuc, p, nofmp2strategy, tol)
         abs.(1.0 .- 2 * occ[(p.nalpha-p.no1+1):(p.nbf5-p.no1)]) .^ 2
 
     Tijab = CalTijab(iajb, F_MO, eig, FI1, FI2, p, nofmp2strategy, tol)
-    ECd = 0
-
-    for k = 1:p.nvir
-        for l = 1:p.nvir
-            for i = 1:p.ndoc
-                for j = 1:p.ndoc
-                    Xijkl = iajb[j, k, i, l]
-                    ijkl =
-                        i +
-                        (j - 1) * p.ndns +
-                        (k - 1) * p.ndns * p.ndns +
-                        (l - 1) * p.ndns * p.ndns * p.nvir
-                    ijlk =
-                        i +
-                        (j - 1) * p.ndns +
-                        (l - 1) * p.ndns * p.ndns +
-                        (k - 1) * p.ndns * p.ndns * p.nvir
-                    ECd = ECd + Xijkl * (2 * Tijab[ijkl] - Tijab[ijlk])
-                end
-                for j = (p.ndoc+1):p.ndns
-                    Xijkl = iajb[j, k, i, l]
-                    ijkl =
-                        i +
-                        (j - 1) * p.ndns +
-                        (k - 1) * p.ndns * p.ndns +
-                        (l - 1) * p.ndns * p.ndns * p.nvir
-                    ijlk =
-                        i +
-                        (j - 1) * p.ndns +
-                        (l - 1) * p.ndns * p.ndns +
-                        (k - 1) * p.ndns * p.ndns * p.nvir
-                    ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk])
-                end
-            end
-            for i = (p.ndoc+1):p.ndns
-                for j = 1:p.ndoc
-                    Xijkl = iajb[j, k, i, l]
-                    ijkl =
-                        i +
-                        (j - 1) * p.ndns +
-                        (k - 1) * p.ndns * p.ndns +
-                        (l - 1) * p.ndns * p.ndns * p.nvir
-                    ijlk =
-                        i +
-                        (j - 1) * p.ndns +
-                        (l - 1) * p.ndns * p.ndns +
-                        (k - 1) * p.ndns * p.ndns * p.nvir
-                    ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk])
-                end
-                for j = (p.ndoc+1):p.ndns
-                    Xijkl = iajb[j, k, i, l]
-                    ijkl =
-                        i +
-                        (j - 1) * p.ndns +
-                        (k - 1) * p.ndns * p.ndns +
-                        (l - 1) * p.ndns * p.ndns * p.nvir
-                    ijlk =
-                        i +
-                        (j - 1) * p.ndns +
-                        (l - 1) * p.ndns * p.ndns +
-                        (k - 1) * p.ndns * p.ndns * p.nvir
-                    if (j != i)
-                        ECd = ECd + Xijkl * (Tijab[ijkl] - 0.5 * Tijab[ijlk]) / 2
-                    end
-                end
-            end
-        end
-    end
+    ECd = _nofmp2_ecd(iajb, Tijab, p)
 
     fi = 2 * n .* (1 .- n)
 

@@ -1,3 +1,17 @@
+function _transform_ri_integrals(C, b_mnl)
+    @tullio tmp[p, n, l] := C[m, p] * b_mnl[m, n, l]
+    @tullio transformed[p, q, l] := C[n, q] * tmp[p, n, l]
+    return transformed
+end
+
+function _transform_full_integrals(C, I)
+    @tullio tmp[p, n, s, l] := C[m, p] * I[m, n, s, l]
+    @tullio tmp2[p, q, s, l] := C[n, q] * tmp[p, n, s, l]
+    @tullio tmp3[p, q, r, l] := C[s, r] * tmp2[p, q, s, l]
+    @tullio transformed[p, q, r, t] := C[l, t] * tmp3[p, q, r, l]
+    return transformed
+end
+
 function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
 
     t1 = time()
@@ -28,14 +42,9 @@ function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
     flush(stdout)
 
     if p.RI
-        @tullio tmp[p, n, l] := C[m, p] * b_mnl[m, n, l]
-        @tullio pql[p, q, l] := C[n, q] * tmp[p, n, l]
-        tmp = nothing
+        pql = _transform_ri_integrals(C, b_mnl)
     else
-        @tullio tmp[p, n, s, l] := C[m, p] * I[m, n, s, l]
-        @tullio tmp2[p, q, s, l] := C[n, q] * tmp[p, n, s, l]
-        @tullio tmp3[p, q, r, l] := C[s, r] * tmp2[p, q, s, l]
-        @tullio pqrt[p, q, r, t] := C[l, t] * tmp3[p, q, r, l]
+        pqrt = _transform_full_integrals(C, I)
     end
 
     # Eq. (17) and (18)
@@ -96,26 +105,12 @@ function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
     eig, C_can = eigen(Symmetric(F_MO_at))
 
     if (p.RI)
-        @tullio tmp[p, n, l] := C_can[m, p] * pql[m, n, l]
-        @tullio pql[p, q, l] := C_can[n, q] * tmp[p, n, l]
-        tmp = nothing
-
-        @tullio tmp[p, n, l] := C_can[m, p] * pql_at_intra[m, n, l]
-        @tullio pql_at_intra[p, q, l] := C_can[n, q] * tmp[p, n, l]
-        tmp = nothing
-        @tullio tmp[p, n, l] := C_can[m, p] * pql_at_inter[m, n, l]
-        @tullio pql_at_inter[p, q, l] := C_can[n, q] * tmp[p, n, l]
-        tmp = nothing
+        pql = _transform_ri_integrals(C_can, pql)
+        pql_at_intra = _transform_ri_integrals(C_can, pql_at_intra)
+        pql_at_inter = _transform_ri_integrals(C_can, pql_at_inter)
     else
-        @tullio tmp[p, n, s, l] := C_can[m, p] * pqrt[m, n, s, l]
-        @tullio tmp2[p, q, s, l] := C_can[n, q] * tmp[p, n, s, l]
-        @tullio tmp3[p, q, r, l] := C_can[s, r] * tmp2[p, q, s, l]
-        @tullio pqrt[p, q, r, t] := C_can[l, t] * tmp3[p, q, r, l]
-
-        @tullio tmp[p, n, s, l] := C_can[m, p] * pqrt_at[m, n, s, l]
-        @tullio tmp2[p, q, s, l] := C_can[n, q] * tmp[p, n, s, l]
-        @tullio tmp3[p, q, r, l] := C_can[s, r] * tmp2[p, q, s, l]
-        @tullio pqrt_at[p, q, r, t] := C_can[l, t] * tmp3[p, q, r, l]
+        pqrt = _transform_full_integrals(C_can, pqrt)
+        pqrt_at = _transform_full_integrals(C_can, pqrt_at)
     end
 
     println("List of qp-orbital energies (a.u.) and occ numbers used")
@@ -232,6 +227,25 @@ function build_F_MO(C, H, I, b_mnl, p)
 
 end
 
+function _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
+    """Label orbitals by pair; orbitals outside the active space receive -1."""
+    subspaces = zeros(nbf)
+    for i = 1:no1
+        subspaces[i] = i
+    end
+    for i = 1:ndoc
+        subspaces[no1+i] = no1 + i
+        ll = no1 + ndns + ncwo * (ndoc - i) + 1
+        ul = no1 + ndns + ncwo * (ndoc - i + 1)
+        subspaces[ll:ul] .= no1 + i
+    end
+    for i = 1:nsoc
+        subspaces[no1+ndoc+i] = no1 + ndoc + i
+    end
+    subspaces[(nbf5+1):end] .= -1
+    return subspaces
+end
+
 function F_MO_attenuated(
     F_MO,
     Cintra,
@@ -248,20 +262,7 @@ function F_MO_attenuated(
 
     F_MO_at = zeros(nbf, nbf)
 
-    subspaces = zeros(nbf)
-    for i = 1:no1
-        subspaces[i] = i
-    end
-    for i = 1:ndoc
-        subspaces[no1+i] = no1 + i
-        ll = no1 + ndns + ncwo * (ndoc - i) + 1
-        ul = no1 + ndns + ncwo * (ndoc - i + 1)
-        subspaces[ll:ul] .= no1 + i
-    end
-    for i = 1:nsoc
-        subspaces[no1+ndoc+i] = no1 + ndoc + i
-    end
-    subspaces[(nbf5+1):end] .= -1
+    subspaces = _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
 
     for p = 1:nbf
         for q = 1:nbf
@@ -285,20 +286,7 @@ end
 
 function ERIS_attenuated(pqrt, Cintra, Cinter, no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
 
-    subspaces = zeros(nbf)
-    for i = 1:no1
-        subspaces[i] = i
-    end
-    for i = 1:ndoc
-        subspaces[no1+i] = no1 + i
-        ll = no1 + ndns + ncwo * (ndoc - i) + 1
-        ul = no1 + ndns + ncwo * (ndoc - i + 1)
-        subspaces[ll:ul] .= no1 + i
-    end
-    for i = 1:nsoc
-        subspaces[no1+ndoc+i] = no1 + ndoc + i
-    end
-    subspaces[(nbf5+1):end] .= -1
+    subspaces = _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
 
     pqrt_at = zeros(nbf, nbf, nbf, nbf)
     for p = 1:nbf
@@ -338,20 +326,7 @@ function ERIS_RI_attenuated(
     nbfaux,
 )
 
-    subspaces = zeros(nbf)
-    for i = 1:no1
-        subspaces[i] = i
-    end
-    for i = 1:ndoc
-        subspaces[no1+i] = no1 + i
-        ll = no1 + ndns + ncwo * (ndoc - i) + 1
-        ul = no1 + ndns + ncwo * (ndoc - i + 1)
-        subspaces[ll:ul] .= no1 + i
-    end
-    for i = 1:nsoc
-        subspaces[no1+ndoc+i] = no1 + ndoc + i
-    end
-    subspaces[(nbf5+1):end] .= -1
+    subspaces = _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
 
     @tullio pql_at_intra[p, q, l] := pql[p, q, l] * Cintra[p] * Cintra[q]
     @tullio pql_at_inter[p, q, l] := pql[p, q, l] * Cinter[p] * Cinter[q]
@@ -449,20 +424,7 @@ function mp2_RI_eq(
     nbfaux,
 )
 
-    subspaces = zeros(nbf)
-    for i = 1:no1
-        subspaces[i] = i
-    end
-    for i = 1:ndoc
-        subspaces[no1+i] = no1 + i
-        ll = no1 + ndns + ncwo * (ndoc - i) + 1
-        ul = no1 + ndns + ncwo * (ndoc - i + 1)
-        subspaces[ll:ul] .= no1 + i
-    end
-    for i = 1:nsoc
-        subspaces[no1+ndoc+i] = no1 + ndoc + i
-    end
-    subspaces[(nbf5+1):end] .= -1
+    subspaces = _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
 
     EcMP2 = 0
     for i = 1:nbeta

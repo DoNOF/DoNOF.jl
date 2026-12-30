@@ -152,7 +152,22 @@ end
     n_legacy, dn_legacy = DoNOF.ocupacion_ebi(x_legacy, 0, 2, 2, 4, 4, 2, 0)
     @test n_legacy ≈ n_new
     @test dn_legacy ≈ dn_new
+    @test all(isfinite, DoNOF.guess_gamma_ebi(1000, 1001))
     @test_throws ErrorException DoNOF.ocupacion_ebi([-1000.0, 1000.0], 1.0)
+end
+
+@testset "EBI trial domain errors" begin
+    p = merge(
+        _pnof03_params(2; ndoc = 3, nbeta = 3, nalpha = 3, ndns = 3),
+        (occ_method = "EBI",),
+    )
+    gamma = [fill(-2.0, 3); fill(2.0, 3)]
+    J = zeros(6, 6)
+    K = zeros(6, 6)
+    H = zeros(6)
+    @test_throws ArgumentError DoNOF.calcocce(gamma, J, K, H, p)
+    @test DoNOF._occupation_trial_energy(gamma, J, K, H, p) == Inf
+    @test DoNOF._occupation_trial_gradient(gamma, J, K, H, p) == zeros(6)
 end
 
 @testset "PNOF0-3 driver validation" begin
@@ -172,9 +187,19 @@ end
     bset, p = DoNOF.molecule(geometry, "sto-3g", spherical=true)
     p.ipnof = 0
     p.occ_method = "EBI"
+    fields = (:ndns, :nbf5, :no0, :nv, :nac, :ncwo, :noptorb, :nvar)
+    before = Tuple(getfield(p, field) for field in fields)
     @test_throws ArgumentError DoNOF.energy(bset, p; do_hfidr=true, printmode=false, do_fchk=false)
+    @test Tuple(getfield(p, field) for field in fields) == before
     @test_throws ArgumentError DoNOF.energy(bset, p; do_mbpt=true, printmode=false, do_fchk=false)
-    @test_throws ArgumentError DoNOF.energy2(bset, p; printmode=false, do_fchk=false)
+    @test Tuple(getfield(p, field) for field in fields) == before
+    @test !isdefined(DoNOF, :energy2)
+
+    no1 = p.no1
+    @test_throws Exception DoNOF.hfidr(
+        zeros(1, 1), zeros(1, 1), zeros(1, 1, 1, 1), 0.0, p; printmode=false
+    )
+    @test p.no1 == no1
 
     bset_open, p_open = DoNOF.molecule("""
     0 3

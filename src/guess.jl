@@ -222,9 +222,15 @@ function guess_gamma_ebi(ndoc, nbf, no1 = 0, nsoc = 0)
         return zeros(nv)
     end
 
+    strong_occupation = 0.999
+    weak_occupation = ndoc * (1.0 - strong_occupation) / (nv - ndoc)
+    if weak_occupation >= 1.0
+        weak_occupation = 1.0 - eps(Float64)
+        strong_occupation = 1.0 - (nv - ndoc) * weak_occupation / ndoc
+    end
+
     gamma = zeros(nv)
-    gamma[1:ndoc] .= erfinv(2 * 0.999 - 1)
-    weak_occupation = ndoc * (1.0 - 0.999) / (nv - ndoc)
+    gamma[1:ndoc] .= erfinv(2 * strong_occupation - 1)
     gamma[(ndoc+1):nv] .= erfinv(2 * weak_occupation - 1)
     return gamma
 end

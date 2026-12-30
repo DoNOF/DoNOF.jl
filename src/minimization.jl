@@ -1,8 +1,14 @@
 function hfidr(C, H, I, E_nuc, p; printmode = true)
-
     no1_ori = p.no1
     p.no1 = p.nbeta
+    try
+        return _hfidr(C, H, I, E_nuc, p, printmode)
+    finally
+        p.no1 = no1_ori
+    end
+end
 
+function _hfidr(C, H, I, E_nuc, p, printmode)
     n = zeros((p.nbf5))
     n[1:p.nbeta] .= 1.0
     n[(p.nbeta+1):p.nalpha] .= 0.5
@@ -90,11 +96,13 @@ function hfidr(C, H, I, E_nuc, p; printmode = true)
         end
 
     end
-    # Regresamos no1 a su estado original
-    p.no1 = no1_ori
-
     return E, C, fmiug0
 
+end
+
+function _is_ebi_trial_error(err)
+    return (err isa ErrorException && occursin("EBI", err.msg)) ||
+           (err isa ArgumentError && err.msg == "PNOF2 and PNOF3 require S <= 1")
 end
 
 function _occupation_trial_energy(gamma, J_MO, K_MO, H_core, p)
@@ -104,7 +112,7 @@ function _occupation_trial_energy(gamma, J_MO, K_MO, H_core, p)
     try
         return calcocce(gamma, J_MO, K_MO, H_core, p)
     catch err
-        if err isa ErrorException && occursin("EBI", err.msg)
+        if _is_ebi_trial_error(err)
             return Inf
         end
         rethrow()
@@ -118,7 +126,7 @@ function _occupation_trial_gradient(gamma, J_MO, K_MO, H_core, p)
     try
         return calcoccg(gamma, J_MO, K_MO, H_core, p)
     catch err
-        if err isa ErrorException && occursin("EBI", err.msg)
+        if _is_ebi_trial_error(err)
             return zeros(p.nv)
         end
         rethrow()

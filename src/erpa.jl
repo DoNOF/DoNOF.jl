@@ -1,150 +1,82 @@
-function build_M_ERPA(nbf5, A)
-    M = zeros(nbf5^2, nbf5^2)
-    Threads.@threads for s = 1:nbf5
-        Threads.@threads for r = (s+1):nbf5
-            i = Int64((2 * nbf5 * s - s^2 - s) / 2 + r - nbf5)
-            j = 0
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, p, q]
-                end
-            end
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, q, p]
-                end
-            end
-            for p = 1:nbf5
-                j += 1
-                M[i, j] = A[r, s, p, p]
-            end
-        end
-    end
-    Threads.@threads for s = 1:nbf5
-        Threads.@threads for r = (s+1):nbf5
-            i = Int64(nbf5 * (nbf5 - 1) / 2 + (2 * nbf5 * s - s^2 - s) / 2 + r - nbf5)
-            j = 0
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, q, p]
-                end
-            end
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, p, q]
-                end
-            end
-            for p = 1:nbf5
-                j += 1
-                M[i, j] = A[r, s, p, p]
-            end
-        end
-    end
-    Threads.@threads for r = 1:nbf5
-        i = Int64(nbf5 * (nbf5 - 1) + r)
-        j = 0
-        for q = 1:nbf5
-            for p = (q+1):nbf5
-                j += 1
-                M[i, j] = A[r, r, p, q]
-            end
-        end
-        for q = 1:nbf5
-            for p = (q+1):nbf5
-                j += 1
-                M[i, j] = A[r, r, q, p]
-            end
-        end
-        for p = 1:nbf5
-            j += 1
-            M[i, j] = A[r, r, p, p]
-        end
-    end
-    return M
+function _erpa_pairs(nbf5)
+    return [(r, s) for s = 1:nbf5 for r = (s+1):nbf5]
+end
+
+function _erpa_columns(nbf5)
+    return [(p, q) for q = 1:nbf5 for p = (q+1):nbf5]
 end
 
 function build_dN_ERPA(nbf5, n)
-    dN = zeros(Int64(nbf5 * (nbf5 - 1) / 2))
-    Threads.@threads for s = 1:nbf5
-        Threads.@threads for r = (s+1):nbf5
-            i = Int64((2 * nbf5 * s - s^2 - s) / 2 + r - nbf5)
-            dN[i] = +(n[s] - n[r])
-        end
+    pairs = _erpa_pairs(nbf5)
+    dN = zeros(length(pairs))
+    Threads.@threads for i in eachindex(pairs)
+        r, s = pairs[i]
+        dN[i] = +(n[s] - n[r])
     end
     return dN
 end
 
-function build_M_ERPA2(nbf5, A, c)
+function _build_M_ERPA(nbf5, A, c)
+    pairs = _erpa_pairs(nbf5)
+    columns = _erpa_columns(nbf5)
+    npairs = length(pairs)
+    ncolumns = length(columns)
+    diagonal_offset = 2 * ncolumns
     M = zeros(nbf5^2, nbf5^2)
-    Threads.@threads for s = 1:nbf5
-        Threads.@threads for r = (s+1):nbf5
-            i = Int64((2 * nbf5 * s - s^2 - s) / 2 + r - nbf5)
-            j = 0
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, p, q]
-                end
+
+    Threads.@threads for i = 1:npairs
+        r, s = pairs[i]
+        for j = 1:ncolumns
+            p, q = columns[j]
+            M[i, j] = A[r, s, p, q]
+            M[i, ncolumns+j] = A[r, s, q, p]
+            M[npairs+i, j] = A[r, s, q, p]
+            M[npairs+i, ncolumns+j] = A[r, s, p, q]
+        end
+        for p = 1:nbf5
+            if c === nothing
+                first_diagonal = A[r, s, p, p]
+                second_diagonal = first_diagonal
+            else
+                first_diagonal = A[r, s, p, p] * 1 / 2 *
+                                 (c[s] / (c[p] * (c[r] + c[s])))
+                second_diagonal = A[r, s, p, p] * 1 / 2 *
+                                  (c[r] / (c[p] * (c[r] + c[s])))
             end
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, q, p]
-                end
-            end
-            for p = 1:nbf5
-                j += 1
-                M[i, j] = A[r, s, p, p] * 1 / 2 * (c[s] / (c[p] * (c[r] + c[s])))
-            end
+            M[i, diagonal_offset+p] = first_diagonal
+            M[npairs+i, diagonal_offset+p] = second_diagonal
         end
     end
-    Threads.@threads for s = 1:nbf5
-        Threads.@threads for r = (s+1):nbf5
-            i = Int64(nbf5 * (nbf5 - 1) / 2 + (2 * nbf5 * s - s^2 - s) / 2 + r - nbf5)
-            j = 0
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, q, p]
-                end
-            end
-            for q = 1:nbf5
-                for p = (q+1):nbf5
-                    j += 1
-                    M[i, j] = A[r, s, p, q]
-                end
-            end
-            for p = 1:nbf5
-                j += 1
-                M[i, j] = A[r, s, p, p] * 1 / 2 * (c[r] / (c[p] * (c[r] + c[s])))
-            end
-        end
-    end
+
     Threads.@threads for r = 1:nbf5
-        i = Int64(nbf5 * (nbf5 - 1) + r)
-        j = 0
-        for q = 1:nbf5
-            for p = (q+1):nbf5
-                j += 1
+        i = 2 * npairs + r
+        for j = 1:ncolumns
+            p, q = columns[j]
+            if c === nothing
+                M[i, j] = A[r, r, p, q]
+                M[i, ncolumns+j] = A[r, r, q, p]
+            else
                 M[i, j] = A[r, r, p, q] * (1 / c[r])
-            end
-        end
-        for q = 1:nbf5
-            for p = (q+1):nbf5
-                j += 1
-                M[i, j] = A[r, r, q, p] * (1 / c[r])
+                M[i, ncolumns+j] = A[r, r, q, p] * (1 / c[r])
             end
         end
         for p = 1:nbf5
-            j += 1
-            M[i, j] = A[r, r, p, p] * (1 / (4 * c[p] * c[r]))
+            if c === nothing
+                M[i, diagonal_offset+p] = A[r, r, p, p]
+            else
+                M[i, diagonal_offset+p] = A[r, r, p, p] * (1 / (4 * c[p] * c[r]))
+            end
         end
     end
     return M
+end
+
+function build_M_ERPA(nbf5, A)
+    return _build_M_ERPA(nbf5, A, nothing)
+end
+
+function build_M_ERPA2(nbf5, A, c)
+    return _build_M_ERPA(nbf5, A, c)
 end
 
 function build_A_from_D(h, n_nbf5, I_MO, pp)

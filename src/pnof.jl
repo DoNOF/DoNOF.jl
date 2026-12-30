@@ -1804,24 +1804,23 @@ function calcorbe(y, n, cj12, ck12, C, H, I, b_mnl, p)
 
 end
 
-function calcorbg(y, n, cj12, ck12, C, H, I, pa)
-
-    Cnew = rotate_orbital(y, C, pa)
-
-    elag, Hmat = compute_Lagrange2(Cnew, n, H, I, cj12, ck12, pa)
-
-    grad = 4 * elag - 4 * elag'
-    grads = zeros(pa.nvar)
-    n = 1
-    for i = 1:pa.nbf5
-        for j = (i+1):pa.nbf
-            grads[n] = grad[i, j]
-            n += 1
+function _orbital_gradient(elag, p)
+    """Pack the independent antisymmetric Lagrange multipliers into orbital gradients."""
+    grads = zeros(p.nvar)
+    k = 1
+    for i = 1:p.nbf5
+        for j = (i+1):p.nbf
+            grads[k] = 4 * elag[i, j] - 4 * elag[j, i]
+            k += 1
         end
     end
-
     return grads
+end
 
+function calcorbg(y, n, cj12, ck12, C, H, I, pa)
+    Cnew = rotate_orbital(y, C, pa)
+    elag, _ = compute_Lagrange2(Cnew, n, H, I, cj12, ck12, pa)
+    return _orbital_gradient(elag, pa)
 end
 
 function calcorbeg(F, G, y, n, cj12, ck12, C, H, I, pa)
@@ -1831,16 +1830,7 @@ function calcorbeg(F, G, y, n, cj12, ck12, C, H, I, pa)
     elag, Hmat = compute_Lagrange2(Cnew, n, H, I, cj12, ck12, pa)
 
     if G !== nothing
-        grad = 4 * elag - 4 * elag'
-        grads = zeros(pa.nvar)
-        nn = 1
-        for i = 1:pa.nbf5
-            for j = (i+1):pa.nbf
-                grads[nn] = grad[i, j]
-                nn += 1
-            end
-        end
-        G .= grads
+        G .= _orbital_gradient(elag, pa)
     end
     if F !== nothing
         E = computeE_elec(Hmat, n, elag, pa)

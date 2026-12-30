@@ -1,21 +1,18 @@
-function mulliken_pop(bset, p, n, C, S)
-
-    C_nbf5 = view(C, 1:p.nbf, 1:p.nbf5)
-
-    @tullio nPS[m] := 2 * n[i] * C_nbf5[m, i] * C_nbf5[l, i] * S[l, m]
-
-    pop = zeros(p.natoms)
-
+function _atomic_populations(values, bset)
+    pop = zeros(bset.natoms)
     ifun = 1
     for iatom = 1:bset.natoms
         nfun = bset.basis_per_atom[iatom]
-        pop[iatom] += sum(nPS[ifun:(ifun+nfun-1)])
+        pop[iatom] += sum(values[ifun:(ifun+nfun-1)])
         ifun += nfun
     end
+    return pop
+end
 
+function _print_populations(bset, p, pop, heading)
     println("")
     println("---------------------------------")
-    println("  Mulliken Population Analysis   ")
+    println(heading)
     println("---------------------------------")
     println(" Idx  Atom   Population   Charge ")
     println("---------------------------------")
@@ -29,7 +26,16 @@ function mulliken_pop(bset, p, n, C, S)
             bset.atoms[iatom].Z - pop[iatom]
         )
     end
+end
 
+function mulliken_pop(bset, p, n, C, S)
+
+    C_nbf5 = view(C, 1:p.nbf, 1:p.nbf5)
+
+    @tullio nPS[m] := 2 * n[i] * C_nbf5[m, i] * C_nbf5[l, i] * S[l, m]
+
+    pop = _atomic_populations(nPS, bset)
+    _print_populations(bset, p, pop, "  Mulliken Population Analysis   ")
 end
 
 function lowdin_pop(bset, p, n, C, S)
@@ -48,31 +54,8 @@ function lowdin_pop(bset, p, n, C, S)
     @tullio tmp[s, l] := 2 * S_12[s, m] * n[i] * C_nbf5[m, i] * C_nbf5[l, i]#*Sp_12[l,s]
     @tullio S_12nPS_12[s] := tmp[s, l] * S_12[l, s]
 
-    pop = zeros(p.natoms)
-
-    ifun = 1
-    for iatom = 1:bset.natoms
-        nfun = bset.basis_per_atom[iatom]
-        pop[iatom] += sum(S_12nPS_12[ifun:(ifun+nfun-1)])
-        ifun += nfun
-    end
-
-    println("")
-    println("---------------------------------")
-    println("   Lowdin Population Analysis    ")
-    println("---------------------------------")
-    println(" Idx  Atom   Population   Charge ")
-    println("---------------------------------")
-    for iatom = 1:p.natoms
-        symbol = Z_to_symbol(bset.atoms[iatom].Z)
-        @printf(
-            "%3i    %2s    %6.3f      %6.3f\n",
-            iatom,
-            symbol,
-            pop[iatom],
-            bset.atoms[iatom].Z - pop[iatom]
-        )
-    end
+    pop = _atomic_populations(S_12nPS_12, bset)
+    _print_populations(bset, p, pop, "   Lowdin Population Analysis    ")
 end
 
 function M_diagnostic(p, n; get_value = false)

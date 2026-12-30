@@ -130,6 +130,16 @@ function _fchk_mo_coefficients(C, bset, spherical = false)
     return (normalization .* C)[_fchk_ao_order(bset), :]
 end
 
+function _write_fchk_values(f, values, per_line, format)
+    printf_format = Printf.Format(format)
+    for (i, value) in enumerate(values)
+        Printf.format(f, printf_format, value)
+        if i % per_line == 0 || i == length(values)
+            @printf(f, "\n")
+        end
+    end
+end
+
 function fchk(filename, p, bset, jobtype, E_t, elag, n, C)
 
     Cnew = _fchk_mo_coefficients(C, bset, p.spherical)
@@ -186,156 +196,73 @@ function fchk(filename, p, bset, jobtype, E_t, elag, n, C)
     #    print("Virial Ratio                               R                {}".format(p.natoms),file=f)
     #    print("SCF Energy                                 R                {}".format(p.natoms),file=f)
     @printf(f, "Atomic numbers                             I   N=      %6d\n", bset.natoms)
-    for i = 1:bset.natoms
-        Z = bset.atoms[i].Z
-        @printf(f, " %11d", Z)
-        if ((i) % 6 == 0 || i == p.natoms)
-            @printf(f, "\n")
-        end
-    end
+    atomic_numbers = [atom.Z for atom in bset.atoms]
+    _write_fchk_values(f, atomic_numbers, 6, " %11d")
     @printf(f, "Nuclear Charges                            R   N=      %6d\n", bset.natoms)
-    for i = 1:bset.natoms
-        Z = bset.atoms[i].Z
-        @printf(f, " %.8e", Z)
-        if ((i) % 6 == 0 || i == p.natoms)
-            @printf(f, "\n")
-        end
-    end
+    _write_fchk_values(f, atomic_numbers, 6, " %.8e")
     @printf(
         f,
         "Current cartesian coordinates              R   N=      %6d\n",
         bset.natoms * 3
     )
-    idata = 0
-    for i = 1:bset.natoms
-        for ixyz = 1:3
-            idata += 1
-            @printf(f, " % .8e", bset.atoms[i].xyz[ixyz] * angstrom_to_bohr)
-            if (idata % 5 == 0 || idata == p.natoms * 3)
-                @printf(f, "\n")
-            end
-        end
-    end
+    coordinates = [
+        atom.xyz[ixyz] * angstrom_to_bohr
+        for atom in bset.atoms for ixyz = 1:3
+    ]
+    _write_fchk_values(f, coordinates, 5, " % .8e")
     @printf(f, "Shell types                                I   N=      %6d\n", bset.nshells)
-    for ishell = 1:bset.nshells
-        if (p.spherical && bset.basis[ishell].l > 1)
-            @printf(f, " %11d", -1 * bset.basis[ishell].l)
-        else
-            @printf(f, " %11d", bset.basis[ishell].l)
-        end
-        if ((ishell) % 6 == 0 || ishell == bset.nshells)
-            @printf(f, "\n")
-        end
-    end
+    shell_types = [
+        p.spherical && shell.l > 1 ? -shell.l : shell.l
+        for shell in bset.basis
+    ]
+    _write_fchk_values(f, shell_types, 6, " %11d")
     @printf(f, "Number of primitives per shell             I   N=      %6d\n", bset.nshells)
-    for ishell = 1:bset.nshells
-        @printf(f, " %11d", size(bset.basis[ishell].exp)[1])
-        if ((ishell) % 6 == 0 || ishell == bset.nshells)
-            @printf(f, "\n")
-        end
-    end
+    primitives_per_shell = [length(shell.exp) for shell in bset.basis]
+    _write_fchk_values(f, primitives_per_shell, 6, " %11d")
     @printf(f, "Shell to atom map                          I   N=      %6d\n", bset.nshells)
-    for ishell = 1:bset.nshells
-        @printf(f, " %11d", shells2atom[ishell])
-        if ((ishell) % 6 == 0 || ishell == bset.nshells)
-            @printf(f, "\n")
-        end
-    end
+    _write_fchk_values(f, shells2atom, 6, " %11d")
 
     @printf(
         f,
         "Coordinates of each shell                  R   N=      %6d\n",
         bset.nshells * 3
     )
-    idata = 0
-    for ishell = 1:bset.nshells
-        for ixyz = 1:3
-            idata += 1
-            @printf(f, " % .8e", bset.basis[ishell].atom.xyz[ixyz] * angstrom_to_bohr)
-            if (idata % 5 == 0 || idata == bset.nshells * 3)
-                @printf(f, "\n")
-            end
-        end
-    end
+    shell_coordinates = [
+        shell.atom.xyz[ixyz] * angstrom_to_bohr
+        for shell in bset.basis for ixyz = 1:3
+    ]
+    _write_fchk_values(f, shell_coordinates, 5, " % .8e")
 
     @printf(f, "Total Energy                               R     %.15e\n", E_t)
     @printf(f, "Primitive exponents                        R   N=      %6d\n", nprimitives)
-    idata = 0
-    for ishell = 1:bset.nshells
-        for iprim = 1:size(bset.basis[ishell].exp)[1]
-            idata += 1
-            @printf(f, " % .8e", bset.basis[ishell].exp[iprim])
-            if (idata % 5 == 0 || idata == nprimitives)
-                @printf(f, "\n")
-            end
-        end
-    end
+    exponents = [
+        shell.exp[iprim]
+        for shell in bset.basis for iprim in eachindex(shell.exp)
+    ]
+    _write_fchk_values(f, exponents, 5, " % .8e")
     @printf(f, "Contraction coefficients                   R   N=      %6d\n", nprimitives)
-    idata = 0
-    for iprim = 1:nprimitives
-        idata += 1
-        @printf(f, " % .8e", coef[iprim])
-        if (idata % 5 == 0 || idata == nprimitives)
-            @printf(f, "\n")
-        end
-    end
-    #for ishell in 1:bset.nshells
-    #	for iprim in 1:size(bset.basis[ishell].exp)[1]
-    #        idata += 1
-    #        @printf(f," % .8e",bset.basis[ishell].coef[iprim])
-    #        if(idata%5==0 || idata==nprimitives)
-    #            @printf(f,"\n")
-    #        end
-    #    end
-    #end
+    _write_fchk_values(f, coef, 5, " % .8e")
 
     e_val = diag(elag)
     Cactive = Cnew[:, 1:p.nbf5]
     @printf(f, "Alpha Orbital Energies                     R   N=      %6d\n", p.nbf5)
-    for i = 1:p.nbf5
-        @printf(f, " % .8e", e_val[i])
-        if ((i) % 5 == 0 || i == p.nbf5)
-            @printf(f, "\n")
-        end
-    end
+    _write_fchk_values(f, view(e_val, 1:p.nbf5), 5, " % .8e")
     @printf(
         f,
         "Alpha MO coefficients                      R   N=      %6d\n",
         p.nbf * p.nbf5
     )
-    idata = 0
-    for j = 1:p.nbf5
-        for i = 1:p.nbf
-            idata += 1
-            @printf(f, " % .8e", Cactive[i, j])
-            if (idata % 5 == 0 || idata == p.nbf * p.nbf5)
-                @printf(f, "\n")
-            end
-        end
-    end
+    _write_fchk_values(f, vec(Cactive), 5, " % .8e")
     @printf(
         f,
         "Total SCF Density                          R   N=       %6d\n",
         p.nbf * (p.nbf + 1) / 2
     )
     @tullio DM[m, nn] := 2 * n[i] * Cactive[m, i] * Cactive[nn, i]
-    idata = 0
-    for mu = 1:p.nbf
-        for nu = 1:mu
-            idata += 1
-            @printf(f, " % .8e", DM[mu, nu])
-            if (idata % 5 == 0 || idata == p.nbf * (p.nbf + 1) / 2)
-                @printf(f, "\n")
-            end
-        end
-    end
+    density = [DM[mu, nu] for mu = 1:p.nbf for nu = 1:mu]
+    _write_fchk_values(f, density, 5, " % .8e")
     @printf(f, "Natural orbital occupancies                R   N=       %6d\n", p.nbf5)
-    for i = 1:p.nbf5
-        @printf(f, " % .8e", n[i])
-        if (i % 5 == 0 || i == p.nbf5)
-            @printf(f, "\n")
-        end
-    end
+    _write_fchk_values(f, view(n, 1:p.nbf5), 5, " % .8e")
 
     close(f)
 

@@ -144,8 +144,7 @@ end
 function ENERGY1r(C, n, H, I, cj12, ck12, p)
 
     if (p.no1 == 0)
-        elag, Hmat = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
-        E = computeE_elec(Hmat, n, elag, p)
+        elag, _ = compute_Lagrange2(C, n, H, I, cj12, ck12, p)
     else
         J, K = computeJKj(C, I, p)
 
