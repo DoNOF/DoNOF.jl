@@ -5,6 +5,16 @@
     return ijkl, ijlk
 end
 
+function _nofmp2_pair_labels(ndoc, nvir, ncwo)
+    npair = fill(-1, nvir)
+    for i = 1:ndoc
+        ll = ndoc - i + 1
+        ul = ll + ndoc * (ncwo - 1)
+        npair[ll:ndoc:ul] .= i
+    end
+    return npair
+end
+
 function _nofmp2_ecd(iajb, Tijab, p)
     ndoc = p.ndoc
     ndns = p.ndns
@@ -45,6 +55,15 @@ function _nofmp2_ecd(iajb, Tijab, p)
 end
 
 function _nofmp2_impl(n, C, H, I, b_mnl, E_nuc, p, nofmp2strategy, tol)
+
+    if p.RI
+        # La atenuación RI debe seleccionarse antes de canonicalizar. Para
+        # conservar la equivalencia se reconstruyen las ERIs completas.
+        @tullio I_full[m, n, s, l] := b_mnl[m, n, R] * b_mnl[s, l, R]
+        I = I_full
+        p = deepcopy(p)
+        p.RI = false
+    end
 
     println(" NOF-MP2")
     println("=========")
@@ -89,28 +108,36 @@ function _nofmp2_impl(n, C, H, I, b_mnl, E_nuc, p, nofmp2strategy, tol)
     @tullio CK12nd[i, j] := fi[i] * fi[j]
     #CK12nd = np.outer(fi,fi)
 
+    if p.ipnof == 8
+        CK12nd[(p.no1+1):p.nbeta, (p.no1+1):p.nbeta] .= 0.0
+        if p.nsoc > 0
+            CK12nd[(p.no1+1):p.nbeta, (p.nbeta+1):p.nalpha] .*= 0.5
+            CK12nd[(p.nbeta+1):p.nalpha, (p.no1+1):p.nbeta] .*= 0.5
+        end
+    end
+
     beta = sqrt.((1 .- abs.(1 .- 2 * n)) .* n)
     #beta = np.sqrt((1-abs(1-2*n))*n)
 
     for l = 1:p.ndoc
-        ll = p.no1 + p.ndns + p.ncwo * (p.ndoc - l) + 1
-        ul = p.no1 + p.ndns + p.ncwo * (p.ndoc - l + 1)
-        CK12nd[p.no1+l, ll:ul] .= beta[p.no1+l] * beta[ll:ul]
-        CK12nd[ll:ul, p.no1+l] .= beta[ll:ul] * beta[p.no1+l]
-        CK12nd[ll:ul, ll:ul] .= -beta[ll:ul] .* transpose(beta[ll:ul])
+        ll = p.no1 + p.ndns + (p.ndoc - l) + 1
+        ul = ll + p.ndoc * (p.ncwo - 1)
+        weak = ll:p.ndoc:ul
+        CK12nd[p.no1+l, weak] .= beta[p.no1+l] .* beta[weak]
+        CK12nd[weak, p.no1+l] .= beta[weak] .* beta[p.no1+l]
+        CK12nd[weak, weak] .= -beta[weak] .* beta[weak]'
     end
 
     #C^K KMO
-    J_MO, K_MO, H_core = computeJKH_MO(C, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(C, H, I, p)
 
     ECndHF = 0
     ECndl = 0
     if p.nbeta != p.nalpha
-        CK12nd_alpha_beta = view(CK12nd, p.nbeta:p.nalpha, p.nbeta:p.nalpha)
-        K_MO_alpha_beta = view(K_MO, p.nbeta:p.nalpha, p.nbeta:p.nalpha)
-        @tullio avx = false ECndHF += -CK12nd_alpha_beta[i, j] * K_MO_alpha_beta[j, i]
+        CK12nd_alpha_beta = view(CK12nd, (p.nbeta+1):p.nalpha, (p.nbeta+1):p.nalpha)
+        K_MO_alpha_beta = view(K_MO, (p.nbeta+1):p.nalpha, (p.nbeta+1):p.nalpha)
+        ECndHF -= sum(diag(CK12nd_alpha_beta) .* diag(K_MO_alpha_beta))
     end
-    #   ECndHF = - np.einsum('ii,ii->',CK12nd[p.nbeta:p.nalpha,p.nbeta:p.nalpha],K_MO[p.nbeta:p.nalpha,p.nbeta:p.nalpha]) # sum_ij
     @tullio avx = false ECndl += -CK12nd[i, j] * K_MO[j, i]
     @tullio avx = false ECndl += CK12nd[i, i] * K_MO[i, i]
     #   ECndl -= np.einsum('ij,ji->',CK12nd,K_MO) # sum_ij
@@ -159,6 +186,9 @@ function CalTijab(iajb, F_MO, eig, FI1, FI2, p, nofmp2strategy, tol)
             LBFGS(),
         )
         Tijab = Optim.minimizer(res)
+        if !Optim.converged(res)
+            error("NOF-MP2 numerical amplitude solve did not converge")
+        end
     elseif (nofmp2strategy == "analytical")
         println("....Analytical Strategy for Tijab")
         B = transpose(B)
@@ -178,6 +208,9 @@ function CalTijab(iajb, F_MO, eig, FI1, FI2, p, nofmp2strategy, tol)
 
     R_norm = build_R(Tijab, B, F_MO, FI1, FI2, p.no1, p.ndoc, p.ndns, p.nvir, p.ncwo, p.nbf)
     @printf("............norm of the residual vector of Tijab solution %4.1e\n", R_norm)
+    if R_norm > 1e-16
+        error("NOF-MP2 amplitude equations did not converge (squared residual = $R_norm)")
+    end
     println("")
 
     return Tijab
@@ -186,9 +219,8 @@ end
 
 function build_B(iajb, FI1, FI2, ndoc, ndns, nvir, ncwo)
     B = zeros(ndns^2 * nvir^2)
+    npair = _nofmp2_pair_labels(ndoc, nvir, ncwo)
     Threads.@threads for i = 1:ndns
-        lmin_i = ndns + ncwo * (ndns - i) + 1
-        lmax_i = ndns + ncwo * (ndns - i) + ncwo
         for j = 1:ndns
             if i == j
                 for k = 1:nvir
@@ -196,7 +228,7 @@ function build_B(iajb, FI1, FI2, ndoc, ndns, nvir, ncwo)
                     kn = k + ndns
                     for l = 1:nvir
                         ln = l + ndns
-                        if lmin_i <= kn && kn <= lmax_i && lmin_i <= ln && ln <= lmax_i
+                        if npair[k] == i && npair[l] == i
                             Ciikl = FI1[kn] * FI1[ln] * FI1[i] * FI1[i]
                         else
                             Ciikl = FI2[kn] * FI2[ln] * FI2[i] * FI2[i]
@@ -253,12 +285,7 @@ function Tijab_guess(iajb, eig, ndoc, ndns, nvir)
 end
 
 function build_R(T, B, F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf)
-    npair = zeros(nvir)
-    for i = 1:ndoc
-        ll = ncwo * (ndoc - i) + 1
-        ul = ncwo * (ndoc - i + 1)
-        npair[ll:ul] .= i
-    end
+    npair = _nofmp2_pair_labels(ndoc, nvir, ncwo)
 
     Bp = zeros(ndns^2 * nvir^2)
     Threads.@threads for ib = 1:nvir
@@ -313,7 +340,7 @@ function build_R(T, B, F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf)
 
                     for k = 1:(ia-1)
                         if abs(F_MO[ia+ndns, k+ndns]) > 1e-10
-                            if npair[k] == npair[ia]
+                            if npair[k] > 0 && npair[k] == npair[ia]
                                 Ckia = FI1[k+ndns] * FI1[ia+ndns]
                             else
                                 Ckia = FI2[k+ndns] * FI2[ia+ndns]
@@ -324,7 +351,7 @@ function build_R(T, B, F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf)
                     end
                     for k = (ia+1):nvir
                         if abs(F_MO[ia+ndns, k+ndns]) > 1e-10
-                            if npair[k] == npair[ia]
+                            if npair[k] > 0 && npair[k] == npair[ia]
                                 Ckia = FI1[k+ndns] * FI1[ia+ndns]
                             else
                                 Ckia = FI2[k+ndns] * FI2[ia+ndns]
@@ -336,7 +363,7 @@ function build_R(T, B, F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf)
 
                     for k = 1:(ib-1)
                         if abs(F_MO[ib+ndns, k+ndns]) > 1e-10
-                            if npair[k] == npair[ib]
+                            if npair[k] > 0 && npair[k] == npair[ib]
                                 Ckib = FI1[k+ndns] * FI1[ib+ndns]
                             else
                                 Ckib = FI2[k+ndns] * FI2[ib+ndns]
@@ -347,7 +374,7 @@ function build_R(T, B, F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf)
                     end
                     for k = (ib+1):nvir
                         if abs(F_MO[ib+ndns, k+ndns]) > 1e-10
-                            if npair[k] == npair[ib]
+                            if npair[k] > 0 && npair[k] == npair[ib]
                                 Ckib = FI1[k+ndns] * FI1[ib+ndns]
                             else
                                 Ckib = FI2[k+ndns] * FI2[ib+ndns]
@@ -369,12 +396,7 @@ end
 
 
 function build_A(F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf, tol)
-    npair = zeros(nvir)
-    for i = 1:ndoc
-        ll = ncwo * (ndoc - i) + 1
-        ul = ncwo * (ndoc - i + 1)
-        npair[ll:ul] .= i
-    end
+    npair = _nofmp2_pair_labels(ndoc, nvir, ncwo)
     A = spzeros(ndns^2 * nvir^2, ndns^2 * nvir^2)
 
     l = Threads.SpinLock()
@@ -423,7 +445,7 @@ function build_A(F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf, tol)
 
                     for k = 1:(ia-1)
                         if abs(F_MO[ia+ndns, k+ndns]) > tol
-                            if npair[k] == npair[ia]
+                            if npair[k] > 0 && npair[k] == npair[ia]
                                 Ckia = FI1[k+ndns] * FI1[ia+ndns]
                             else
                                 Ckia = FI2[k+ndns] * FI2[ia+ndns]
@@ -437,7 +459,7 @@ function build_A(F_MO, FI1, FI2, no1, ndoc, ndns, nvir, ncwo, nbf, tol)
 
                     for k = 1:(ib-1)
                         if abs(F_MO[ib+ndns, k+ndns]) > tol
-                            if npair[k] == npair[ib]
+                            if npair[k] > 0 && npair[k] == npair[ib]
                                 Ckib = FI1[k+ndns] * FI1[ib+ndns]
                             else
                                 Ckib = FI2[k+ndns] * FI2[ib+ndns]

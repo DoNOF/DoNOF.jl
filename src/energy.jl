@@ -108,6 +108,7 @@ function energy(
     flush(stdout)
 
     S, T, V, H, I = compute_integrals(bset, p)
+    b_mnl = p.RI ? I : nothing
     t1 = time()
     @printf("Elapsed time: %7.2f Seconds\n\n", t1 - t0)
     flush(stdout)

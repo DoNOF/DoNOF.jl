@@ -1797,7 +1797,7 @@ end
 function calcorbe(y, n, cj12, ck12, C, H, I, b_mnl, p)
 
     Cnew = rotate_orbital(y, C, p)
-    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, p)
     E = calce(n, cj12, ck12, J_MO, K_MO, H_core, p)
 
     return E
@@ -1860,7 +1860,7 @@ function calccombe(x, C, H, I, b_mnl, p)
     )
     cj12, ck12 = PNOFi_selector(n, p)
 
-    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, p)
 
     E = calce(n, cj12, ck12, J_MO, K_MO, H_core, p)
 
@@ -1888,7 +1888,7 @@ function calccombg(x, C, H, I, b_mnl, p)
     )
     cj12, ck12 = PNOFi_selector(n, p)
 
-    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, p)
 
     grad = zeros(p.nvar + p.nv)
 
@@ -1919,7 +1919,7 @@ function calccombeg(F, G, x, C, H, I, b_mnl, p)
     )
     cj12, ck12 = PNOFi_selector(n, p)
 
-    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(Cnew, H, I, p)
 
     if G !== nothing
         grad = zeros(p.nvar + p.nv)

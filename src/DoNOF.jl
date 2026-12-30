@@ -7,6 +7,7 @@ using TensorOperations
 using LinearAlgebra
 using Printf
 using SpecialFunctions
+using SparseArrays
 
 using Optim
 using GaussianBasis

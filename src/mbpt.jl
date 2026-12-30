@@ -16,6 +16,15 @@ function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
 
     t1 = time()
 
+    if p.RI
+        # La atenuación RI debe seleccionarse antes de canonicalizar. Para
+        # conservar la equivalencia se reconstruyen las ERIs completas.
+        @tullio I_full[m, n, s, l] := b_mnl[m, n, R] * b_mnl[s, l, R]
+        I = I_full
+        p = deepcopy(p)
+        p.RI = false
+    end
+
     println(" MBPT")
     println("=========")
 
@@ -102,7 +111,7 @@ function _mbpt_impl(n, C, H, I, b_mnl, E_nuc, E_elec, p)
     end
 
     # Canonicalization of NOs Step 2 and 3
-    eig, C_can = eigen(Symmetric(F_MO_at))
+    eig, C_can = _canonicalize_fock(F_MO_at, p.nalpha)
 
     if (p.RI)
         pql = _transform_ri_integrals(C_can, pql)
@@ -227,6 +236,24 @@ function build_F_MO(C, H, I, b_mnl, p)
 
 end
 
+function _canonicalize_fock(F_MO, nalpha)
+    nbf = size(F_MO, 1)
+    eig = zeros(nbf)
+    U = zeros(nbf, nbf)
+
+    if nalpha > 0
+        eo, Uo = eigen(Symmetric(F_MO[1:nalpha, 1:nalpha]))
+        eig[1:nalpha] = eo
+        U[1:nalpha, 1:nalpha] = Uo
+    end
+    if nalpha < nbf
+        ev, Uv = eigen(Symmetric(F_MO[(nalpha+1):nbf, (nalpha+1):nbf]))
+        eig[(nalpha+1):nbf] = ev
+        U[(nalpha+1):nbf, (nalpha+1):nbf] = Uv
+    end
+    return eig, U
+end
+
 function _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
     """Label orbitals by pair; orbitals outside the active space receive -1."""
     subspaces = zeros(nbf)
@@ -235,9 +262,9 @@ function _mbpt_subspaces(no1, ndoc, nsoc, ndns, ncwo, nbf5, nbf)
     end
     for i = 1:ndoc
         subspaces[no1+i] = no1 + i
-        ll = no1 + ndns + ncwo * (ndoc - i) + 1
-        ul = no1 + ndns + ncwo * (ndoc - i + 1)
-        subspaces[ll:ul] .= no1 + i
+        ll = no1 + ndns + (ndoc - i) + 1
+        ul = ll + ndoc * (ncwo - 1)
+        subspaces[ll:ndoc:ul] .= no1 + i
     end
     for i = 1:nsoc
         subspaces[no1+ndoc+i] = no1 + ndoc + i
@@ -267,7 +294,7 @@ function F_MO_attenuated(
     for p = 1:nbf
         for q = 1:nbf
             if (p != q)
-                if (subspaces[p] == subspaces[q])
+                if (subspaces[p] >= 0 && subspaces[p] == subspaces[q])
                     F_MO_at[p, q] = F_MO[p, q] * Cintra[p] * Cintra[q]
                 else
                     F_MO_at[p, q] = F_MO[p, q] * Cinter[p] * Cinter[q]
@@ -360,11 +387,13 @@ function mp2_eq(eig, pqrt, pqrt_at, nbeta, nalpha, nbf)
                         (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
                 end
                 for j = (nbeta+1):nalpha
-                    EcMP2 +=
-                        0.5 *
-                        pqrt[i, a, j, b] *
-                        (pqrt_at[i, a, j, b] - 0.5 * pqrt_at[i, b, j, a]) /
-                        (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
+                    if j != i
+                        EcMP2 +=
+                            0.5 *
+                            pqrt[i, a, j, b] *
+                            (pqrt_at[i, a, j, b] - 0.5 * pqrt_at[i, b, j, a]) /
+                            (eig[i] + eig[j] - eig[a] - eig[b] + 1e-10)
+                    end
                 end
             end
         end
@@ -530,8 +559,10 @@ function mp2_RI_eq(
                 nbf,
                 nbfaux,
             )
-            @tullio EcMP2 +=
-                0.5 * I[a, b] * (I_at[a, b] - 0.5 * I_at[b, a]) / (ei + ej - e[a] - e[b])
+            if j != i
+                @tullio EcMP2 +=
+                    0.5 * I[a, b] * (I_at[a, b] - 0.5 * I_at[b, a]) / (ei + ej - e[a] - e[b])
+            end
             #            EcMP2 += 0.5*pqrt[i,a,j,b]*(pqrt_at[i,a,j,b]-0.5*pqrt_at[i,b,j,a])/(eig[i]+eig[j]-eig[a]-eig[b]+1e-10)
         end
     end
@@ -544,18 +575,27 @@ function ECorrNonDyn(n, C, H, I, b_mnl, p)
     fi = 2 .* n .* (1 .- n)
     CK12nd = fi .* fi'
 
+    if p.ipnof == 8
+        CK12nd[(p.no1+1):p.nbeta, (p.no1+1):p.nbeta] .= 0.0
+        if p.nsoc > 0
+            CK12nd[(p.no1+1):p.nbeta, (p.nbeta+1):p.nalpha] .*= 0.5
+            CK12nd[(p.nbeta+1):p.nalpha, (p.no1+1):p.nbeta] .*= 0.5
+        end
+    end
+
     beta = sqrt.((1 .- abs.(1 .- 2 .* n)) .* n)
 
     for l = 1:p.ndoc
-        ll = p.no1 + p.ndns + p.ncwo * (p.ndoc - l) + 1
-        ul = p.no1 + p.ndns + p.ncwo * (p.ndoc - l + 1)
-        CK12nd[p.no1+l, ll:ul] .= beta[p.no1+l] .* beta[ll:ul]
-        CK12nd[ll:ul, p.no1+l] .= beta[ll:ul] .* beta[p.no1+l]
-        CK12nd[ll:ul, ll:ul] .= -beta[ll:ul] .* beta[ll:ul]'
+        ll = p.no1 + p.ndns + (p.ndoc - l) + 1
+        ul = ll + p.ndoc * (p.ncwo - 1)
+        weak = ll:p.ndoc:ul
+        CK12nd[p.no1+l, weak] .= beta[p.no1+l] .* beta[weak]
+        CK12nd[weak, p.no1+l] .= beta[weak] .* beta[p.no1+l]
+        CK12nd[weak, weak] .= -beta[weak] .* beta[weak]'
     end
 
     #C^K KMO
-    J_MO, K_MO, H_core = computeJKH_MO(C, H, I, b_mnl, p)
+    J_MO, K_MO, H_core = computeJKH_MO(C, H, I, p)
 
     ECndHF = 0
     ECndl = 0
